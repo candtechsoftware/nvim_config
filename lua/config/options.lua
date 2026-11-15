@@ -16,8 +16,7 @@ vim.o.undodir = vim.fn.stdpath('data') .. '/undodir'
 vim.o.ignorecase = true
 vim.o.smartcase = true
 vim.o.scrolloff = 2
--- Keep 'scrolloff' below the last line too (0.13).
-vim.o.scrolloffpad = 1
+-- @NOTE(cand) No 'scrolloffpad': on 0.13-dev, insert-mode typing after a zt near EOF re-centers the cursor.
 vim.o.smoothscroll = true
 vim.o.splitright = true
 vim.o.clipboard = 'unnamedplus'
