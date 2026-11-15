@@ -2,14 +2,12 @@
 
 For Neovim 0.13 (nightly). Plugins come from `vim.pack`; LSP, treesitter,
 completion, the file browser, undotree, multicursor and the pickers are all
-builtin. Two plugins:
+builtin. One plugin:
 
 - **fff** finds files and greps. Its post-install hook in `init.lua` downloads
   or builds its binary.
-- **render-markdown.nvim** loads on the first markdown buffer.
 
-`:packupdate` updates them, `:packdel` removes one, and the resolved commits
-are in `nvim-pack-lock.json`. Also assumed installed: ripgrep, universal-ctags,
+`:packupdate` updates it, and the resolved commit is in `nvim-pack-lock.json`. Also assumed installed: ripgrep, universal-ctags,
 a C compiler (for treesitter parsers) and the language servers in `lsp/`.
 
 Keymaps are in [KEYMAPS.md](KEYMAPS.md).
@@ -17,7 +15,7 @@ Keymaps are in [KEYMAPS.md](KEYMAPS.md).
 ## Nightly features
 
 This config currently uses 0.13's `vim.pack`, multicursor, UI2, native
-undotree, filesystem-watcher `autoread`, `scrolloffpad`, structural treesitter
+undotree, filesystem-watcher `autoread`, structural treesitter
 selection, rich command completion items, `winpinned`, and yank/put operation
 highlighting. Useful builtins that need no config include:
 
@@ -40,21 +38,21 @@ highlighting. Useful builtins that need no config include:
 init.lua                plugins, module wiring, colorscheme, ui2
 lua/config/
   options.lua           options, cmdline autocompletion, no bold/italic/underline
-  keymaps.lua           editing, quickfix stepping, <Tab> completion routing
-  lsp.lua               servers, completion, clangd unity-build goto-definition
-  pickers.lua           fff, plus native oldfiles, :Grep/:Branch, symbols, git
+  keymaps.lua           editing, quickfix stepping, <Tab> and member completion
+  lsp.lua               servers, gd (LSP else tags), clangd unity-build definition
+  pickers.lua           fff, plus native oldfiles, :Grep, symbols
   treesitter.lua        highlighting, :TSInstall/:TSUpdate/:TSList
   ts_indent.lua         indents.scm engine (used by Jai)
   project.lua           project root, vendored dirs every scanner skips
   clangd_setup.lua      :ClangdSetup
   ctags.lua             :Ctags, &tags and &path for C
-  c_complete.lua        treesitter + ctags completion for C without an LSP
+  c_complete.lua        struct members after . -> :: for C without an LSP
   c_indent.lua          the case-label indent fix for C
   format.lua            odinfmt, Prettier, Prettier indent options
-  notes.lua dividers.lua comment_tags.lua perf.lua
+  notes.lua dividers.lua comment_tags.lua
 lua/launch/             launch.json keys, output buffers, build errors
 lua/hh/                 scope shading, project macro highlighting, picker dim
-                        (set up by the colorscheme)
+                        (set up once in init.lua, for every colorscheme)
 lsp/                    one file per language server
 colors/stb-brown-light.lua  default colorscheme (brown text on soft off-white)
 after/ ftdetect/ queries/ syntax/
@@ -102,9 +100,9 @@ adding a module directory. Include roots outside the project go in
 `<root>/.clangd-include-dirs`, one per line.
 
 **Without clangd**, `:Ctags` builds a per-project tags file under
-`~/.cache/nvim/tags/`. `gd` is a tag jump, and `<Tab>` completes identifiers
-ranked local, file, open buffers, project, plus struct members after `.` and
-`->`. Treesitter resolves the variable's type and the tags file supplies the
+`~/.cache/nvim/tags/`. `gd` is a tag jump, `<Tab>` completes words from the
+buffers and the tags file, and typing `.`, `->` or `::` lists struct members.
+Treesitter resolves the variable's type and the tags file supplies the
 members.
 
 Indent width is 2 unless the project has an `.editorconfig`.
@@ -124,7 +122,7 @@ starter.
 
 ```jsonc
 {
-  // JSONC: comments and trailing commas are fine.
+  // Comments are fine, trailing commas are not. Saving the file rebinds the keys.
   "<F1>": "./build.sh",
   "<F4>": { "cmd": "./build.sh && ./build/game", "out": "*run*" },
   "linux": { "<F1>": "./build_linux.sh" }  // mac/linux/windows override the entries above
@@ -136,8 +134,8 @@ one job per buffer. Starting a command stops whatever was writing there.
 Output is a plain buffer fed from a PTY, so it can be searched and yanked.
 When a command exits, its error locations become the quickfix list and are
 marked in the files. `<M-n>` / `<M-p>` step through them, and `<CR>` on an
-output line jumps to it. Press `g` in an output buffer, `<leader>r` anywhere,
-or run `:Recompile` to repeat the latest command. One errorformat covers Jai,
+output line jumps to it. Press `g` in an output buffer or `<leader>r` anywhere
+to repeat the latest command. One errorformat covers Jai,
 clang, gcc, zig, MSVC, Odin, Rust, CMake and ESLint.
 
 With no `launch.json`, `<leader>b` runs `:Make`, the build command detected

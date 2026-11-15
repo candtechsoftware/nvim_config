@@ -16,13 +16,11 @@ vim.o.undodir = vim.fn.stdpath('data') .. '/undodir'
 vim.o.ignorecase = true
 vim.o.smartcase = true
 vim.o.scrolloff = 2
--- @NOTE(cand) No 'scrolloffpad': on 0.13-dev, insert-mode typing after a zt near EOF re-centers the cursor.
 vim.o.smoothscroll = true
 vim.o.splitright = true
 vim.o.clipboard = 'unnamedplus'
 vim.o.winborder = 'rounded'
 vim.o.pumborder = 'rounded'
-vim.o.completeopt = 'menu,menuone,noselect,fuzzy'
 vim.opt.shortmess:append('cu')
 
 vim.o.updatetime = 250

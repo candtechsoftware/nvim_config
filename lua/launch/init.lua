@@ -1,4 +1,4 @@
--- Per-project commands, read from <root>/launch.json (JSONC):
+-- Per-project commands, read from <root>/launch.json (JSON with comments):
 --
 --   {
 --     "<F1>": "./build.sh",
@@ -46,54 +46,12 @@ local function buffer_root()
   return root_by_dir[dir]
 end
 
--- JSONC to JSON: drop comments and trailing commas. A character scan, since a
--- pattern cannot tell a trailing comma from one inside a command string.
-local function strip_jsonc(s)
-  local out = {}
-  local i, n = 1, #s
-  local in_str, esc = false, false
-
-  while i <= n do
-    local ch = s:sub(i, i)
-    if in_str then
-      out[#out + 1] = ch
-      if esc then esc = false
-      elseif ch == '\\' then esc = true
-      elseif ch == '"' then in_str = false end
-      i = i + 1
-    elseif ch == '"' then
-      in_str = true
-      out[#out + 1] = ch
-      i = i + 1
-    elseif ch == '/' and s:sub(i + 1, i + 1) == '/' then
-      while i <= n and s:sub(i, i) ~= '\n' do i = i + 1 end
-    elseif ch == '/' and s:sub(i + 1, i + 1) == '*' then
-      i = i + 2
-      while i <= n and not (s:sub(i, i) == '*' and s:sub(i + 1, i + 1) == '/') do
-        i = i + 1
-      end
-      i = i + 2
-    elseif ch == ']' or ch == '}' then
-      local k = #out
-      while k > 0 and out[k]:match('%s') do k = k - 1 end
-      if k > 0 and out[k] == ',' then table.remove(out, k) end
-      out[#out + 1] = ch
-      i = i + 1
-    else
-      out[#out + 1] = ch
-      i = i + 1
-    end
-  end
-
-  return table.concat(out)
-end
-
 -- Problems are reported once per root; a clean read re-arms the report.
 local function load_entries(root)
   local path = root .. '/launch.json'
   if vim.fn.filereadable(path) ~= 1 then return {} end
 
-  local ok, config = pcall(vim.json.decode, strip_jsonc(table.concat(vim.fn.readfile(path), '\n')))
+  local ok, config = pcall(vim.json.decode, table.concat(vim.fn.readfile(path), '\n'), { skip_comments = true })
   if ok and type(config) ~= 'table' then
     ok, config = false, 'expected an object of "<key>": command'
   end
@@ -165,7 +123,7 @@ local STARTER = [[
   // The value is a shell command, or { "cmd": ..., "out": ... } where out
   // names the buffer the output goes to (default "*compilation*").
   // Errors in the output go to quickfix: <M-n>/<M-N> step, <CR> jumps.
-  // Comments and trailing commas are fine, this is parsed as JSONC.
+  // Comments are fine, trailing commas are not. Saving this file rebinds the keys.
 
   "<F1>": "make -j",
   "<F4>": { "cmd": "make -j && ./build/app", "out": "*run*" },
@@ -177,20 +135,6 @@ local STARTER = [[
 
 local function describe(entry)
   return ('%-12s %-15s %s'):format(entry.key, entry.out, entry.cmd)
-end
-
-local function info()
-  local lines = { 'root  ' .. vim.fn.fnamemodify(current_root, ':~') }
-  for _, entry in ipairs(entries) do
-    lines[#lines + 1] = describe(entry)
-  end
-  if #entries == 0 then
-    lines[#lines + 1] = 'no launch.json, :LaunchInit writes one; <leader>b runs :Make'
-  end
-  for _, row in ipairs(run.list()) do
-    lines[#lines + 1] = ('running  %-15s %s'):format(row.out, row.cmd)
-  end
-  vim.notify(table.concat(lines, '\n'), vim.log.levels.INFO)
 end
 
 local function init_file()
@@ -259,6 +203,11 @@ function M.setup()
     group = group,
     callback = function() apply_launch(buffer_root()) end,
   })
+  vim.api.nvim_create_autocmd('BufWritePost', {
+    group = group,
+    pattern = 'launch.json',
+    callback = reload,
+  })
   vim.api.nvim_create_autocmd('DirChanged', {
     group = group,
     callback = function()
@@ -311,11 +260,7 @@ function M.setup()
     end,
   })
 
-  cmd('LaunchList', info, { desc = 'List launch.json commands and running jobs' })
-  cmd('Recompile', run.repeat_last, { desc = 'Run the last build or launch command again' })
-  cmd('LaunchQF', run.quickfix, { desc = "Re-parse the last output buffer's errors into quickfix" })
   cmd('LaunchInit', init_file, { desc = 'Write a starter launch.json, or open the existing one' })
-  cmd('LaunchReload', reload, { desc = 'Re-read launch.json after editing it' })
 end
 
 return M

@@ -183,9 +183,8 @@ for group, target in pairs(links) do
 end
 
 -- Nested scope backgrounds for lua/hh/scope.lua: defcolor_back_cycle, warming
--- with depth.
+-- with depth. The outermost scope is tinted too, so a function body shows.
 local scope_bgs = {
-  c.bg,
   '#12100d',
   '#181410',
   '#1e1813',
@@ -196,6 +195,4 @@ for i, bg in ipairs(scope_bgs) do
   hl(0, 'HHScope' .. i, { bg = bg })
 end
 
-require('hh.scope').setup({ cycle_len = #scope_bgs })
-require('hh.macros').setup()
-require('hh.dim').setup({ fg = c.dim })
+hl(0, 'HHDim', { fg = c.dim })

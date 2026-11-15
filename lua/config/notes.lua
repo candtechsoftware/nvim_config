@@ -1,10 +1,8 @@
 -- Notes in ~/notes: <leader>nn new, <leader>nf find, <leader>ns search,
--- <leader>n open the directory, <leader>ng git status. Saves auto-commit when
--- ~/notes is a git repo.
+-- <leader>n open the directory, <leader>ng git status.
 local M = {}
 
 local DIR = vim.fs.normalize('~/notes')
-local AUTO_PUSH = false
 
 local function notes_dir()
   if vim.fn.isdirectory(DIR) == 1 then return DIR end
@@ -50,32 +48,7 @@ local function git_status()
   if dir then vim.cmd('split | terminal git -C ' .. vim.fn.shellescape(dir) .. ' status') end
 end
 
-local function git(args, on_ok)
-  vim.system(vim.list_extend({ 'git', '-C', DIR }, args), {}, vim.schedule_wrap(function(res)
-    if res.code ~= 0 then
-      vim.notify('notes: git ' .. args[1] .. ' failed', vim.log.levels.WARN)
-    elseif on_ok then
-      on_ok()
-    end
-  end))
-end
-
-local function auto_commit(file)
-  local msg = ('Auto-save: %s - %s'):format(vim.fs.basename(file), os.date('%Y-%m-%d %H:%M'))
-  git({ 'add', file }, function()
-    git({ 'commit', '-m', msg }, AUTO_PUSH and function() git({ 'push' }) end or nil)
-  end)
-end
-
 function M.setup()
-  if vim.fn.isdirectory(DIR .. '/.git') == 1 then
-    vim.api.nvim_create_autocmd('BufWritePost', {
-      group = vim.api.nvim_create_augroup('NotesAutoCommit', {}),
-      pattern = DIR .. '/*',
-      callback = function(ev) auto_commit(ev.file) end,
-    })
-  end
-
   local cmd = vim.api.nvim_create_user_command
   cmd('NotesNew', function(o) new_note(o.args) end, { nargs = '?', desc = 'New note' })
   cmd('NotesFind', find_notes, { desc = 'Find notes by name' })

@@ -282,15 +282,6 @@ function M.toggle_pane()
   end
 end
 
-function M.quickfix()
-  local o = outs[last_out]
-  if o then
-    vim.notify(('launch: %d error(s) in %s'):format(to_quickfix(o), last_out), vim.log.levels.INFO)
-  else
-    vim.notify('launch: no output', vim.log.levels.WARN)
-  end
-end
-
 local function set_highlights()
   vim.api.nvim_set_hl(0, 'LaunchErrorLine', { bg = '#3d2a30' })
 end

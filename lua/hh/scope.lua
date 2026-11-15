@@ -1,8 +1,7 @@
--- Paints the line background of each treesitter scope containing the cursor,
--- innermost first, cycling through the colorscheme's HHScope1..N groups. A
--- colorscheme opts in with `require('hh.scope').setup({ cycle_len = N })`.
--- It is a module, not part of the colors file, because colors/*.lua is
--- re-sourced on every :colorscheme and would reset this state under live autocmds.
+-- Paints the line background of each treesitter scope containing the cursor.
+-- As in 4coder's draw_enclosures, colors count from the outermost scope:
+-- HHScope1 is the outermost, deeper scopes cycle through HHScope2..N. A
+-- colorscheme that defines none gets tints of its own background.
 local M = {}
 
 local scope_ns = vim.api.nvim_create_namespace('hh_scope_highlight')
@@ -49,8 +48,37 @@ end
 -- Per-buffer state: { timer, fingerprint, pending_force }
 local state = {}
 
-local cycle_len = 6
-local enabled_for = nil
+-- How many HHScope groups the current colorscheme has. 0 paints nothing.
+local cycle_len = 0
+
+-- Each tint nudges one channel of the background, like STB's scope cycle.
+local NUDGE = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 }, { 1, 1, 0 } }
+local STEP = 8
+
+-- The highest HHScope group the colorscheme set. A 'none' group below it
+-- (an unpainted outermost scope) reads as empty but still counts.
+local MAX_GROUPS = 16
+
+local function set_colors()
+  local n = 0
+  for i = 1, MAX_GROUPS do
+    if next(vim.api.nvim_get_hl(0, { name = 'HHScope' .. i })) then n = i end
+  end
+  local bg = vim.api.nvim_get_hl(0, { name = 'Normal', link = false }).bg
+  if n == 0 and bg then
+    local step = vim.o.background == 'light' and -STEP or STEP
+    for i, nudge in ipairs(NUDGE) do
+      local color = 0
+      for k = 1, 3 do
+        local v = bit.band(bit.rshift(bg, (3 - k) * 8), 0xff)
+        color = color * 256 + math.max(0, math.min(255, v + step * nudge[k]))
+      end
+      vim.api.nvim_set_hl(0, 'HHScope' .. i, { bg = color })
+    end
+    n = #NUDGE
+  end
+  cycle_len = n
+end
 
 -- Scopes containing `row`, innermost first. Captures intersecting one row are
 -- exactly the containing scopes.
@@ -110,8 +138,10 @@ function M.highlight(bufnr, force)
   st.fingerprint = fingerprint
 
   vim.api.nvim_buf_clear_namespace(bufnr, scope_ns, 0, -1)
+  if cycle_len == 0 then return end
+  -- `scopes` is innermost first. Inner scopes win by priority.
   for depth, scope in ipairs(scopes) do
-    local group = 'HHScope' .. (((depth - 1) % cycle_len) + 1)
+    local group = 'HHScope' .. (((#scopes - depth) % cycle_len) + 1)
     for line = math.max(scope.start_row, top), math.min(scope.end_row, bot) do
       vim.api.nvim_buf_set_extmark(bufnr, scope_ns, line, 0, {
         line_hl_group = group,
@@ -184,10 +214,8 @@ function M.detach(bufnr)
   pcall(vim.api.nvim_del_augroup_by_name, augroup_name(bufnr))
 end
 
-function M.setup(opts)
-  cycle_len = (opts or {}).cycle_len or 6
-  enabled_for = vim.g.colors_name
-
+function M.setup()
+  set_colors()
   local group = vim.api.nvim_create_augroup('HHScopeSetup', { clear = true })
 
   vim.api.nvim_create_autocmd('FileType', {
@@ -200,27 +228,15 @@ function M.setup(opts)
     end,
   })
 
-  -- Tear down when switching to a colorscheme that does not opt in.
   vim.api.nvim_create_autocmd('ColorScheme', {
     group = group,
     callback = function()
-      vim.schedule(function()
-        for bufnr in pairs(state) do
-          if enabled_for ~= vim.g.colors_name then
-            M.detach(bufnr)
-          else
-            M.highlight(bufnr, true)
-          end
-        end
-      end)
+      set_colors()
+      for bufnr in pairs(state) do
+        M.highlight(bufnr, true)
+      end
     end,
   })
-
-  for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.api.nvim_buf_is_loaded(bufnr) and vim.list_contains(FILETYPES, vim.bo[bufnr].filetype) then
-      M.attach(bufnr)
-    end
-  end
 end
 
 return M

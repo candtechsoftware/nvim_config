@@ -165,9 +165,4 @@ for _, group in ipairs(vim.fn.getcompletion('@lsp', 'highlight')) do
   hl(0, group, {})
 end
 
--- Keep scopes flat like the reference, including when switching from a
--- theme that already enabled the scope module.
-hl(0, 'HHScope1', { bg = c.bg })
-require('hh.scope').setup({ cycle_len = 1 })
-require('hh.macros').setup()
-require('hh.dim').setup({ fg = c.dim })
+hl(0, 'HHDim', { fg = c.dim })

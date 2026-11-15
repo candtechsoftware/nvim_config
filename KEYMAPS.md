@@ -27,12 +27,14 @@ Leader is `<Space>`. Built-in Neovim defaults are listed where the config relies
 
 ## Completion
 
-Nothing opens the popup on its own. `<Tab>` does.
+`<Tab>` completes inline, with no popup: the first match goes into the text
+and `<Tab>` again cycles. Typing `.`, `->` or `::` opens a member menu by
+itself, from the LSP, or in C without one from the tags file.
 
 | Key | Mode | Action |
 |---|---|---|
-| `<Tab>` | i | LSP completion; without an LSP: omni after `.` `->` `::`, the C completefunc, else keyword |
-| `<Tab>` / `<S-Tab>` | i | Next/prev item while the popup is open |
+| `<Tab>` | i | Complete inline: LSP when attached, else words from the buffers and tags |
+| `<Tab>` / `<S-Tab>` | i | Next/prev match, inline or in the member menu |
 | `<CR>` | i | Accept the selected item, else newline |
 | `<C-]>` | i | Tag completion |
 | `<C-s>` | i | Signature help (builtin); also shown on `(` and `,` |
@@ -62,9 +64,7 @@ location list.
 |---|---|---|
 | `<leader>ff` | n | Find files in the repo (fff) |
 | `<leader>/` | n | Grep the repo (fff; `*.c`, `src/**` and `!dir/` filters work in the query) |
-| `<leader>.` | n | Grep the cwd (fff) |
 | `<leader>pws` | n,v | Grep the word under the cursor / the selection (fff) |
-| `<leader>pWs` | n | Grep the WORD under the cursor (fff) |
 | `<leader>fr` | n | Resume the last fff picker |
 | `<leader>jg` / `<leader>js` | n | Grep Jai modules / by symbol kind (fff) |
 | `<leader>fb` | n | Buffers, most recent first (`:b`) |
@@ -72,9 +72,6 @@ location list.
 | `<leader>pg` | n | Grep including gitignored files into quickfix (`:Grep`) |
 | `<leader>ds` | n | Document symbols to the location list (LSP, else ctags on the file) |
 | `<leader>ws` | n | Workspace symbols (LSP into quickfix, else `:tag` completion) |
-| `<leader>gs` | n | Git status into quickfix |
-| `<leader>gc` | n | Git log in a split; `<CR>` shows the commit, `q` closes |
-| `<leader>gb` | n | Switch branch (`:Branch`) |
 | `<leader>ss` | n | Section comments to the location list |
 | `]s` / `[s` | n | Next/prev section comment |
 
@@ -97,7 +94,7 @@ In a cmdline popup: `<Tab>` picks, `<Up>`/`<Down>` walk history.
 
 | Key | Mode | Action |
 |---|---|---|
-| `gd` | n | Definition; asks the index by name when clangd answers with the call site. Without an LSP in C, a tag jump |
+| `gd` | n | Definition from the LSP (asks the index by name when clangd answers with the call site), else a tag jump |
 | `gv` | n | Definition in the other split |
 | `gD` | n | Declaration |
 | `<leader>vi` | n | Incoming calls |
@@ -110,7 +107,7 @@ In a cmdline popup: `<Tab>` picks, `<Up>`/`<Down>` walk history.
 |---|---|---|
 | *launch.json keys* | n | Run that command into its output buffer |
 | `<leader>b` | n | `:Make` with the detected build command, unless launch.json binds it |
-| `<leader>r` | n | Repeat the last build or launch command (`:Recompile`) |
+| `<leader>r` | n | Repeat the last build or launch command |
 | `<leader>o` | n | Toggle the output pane (the job keeps running) |
 | `<leader>x` | n | Stop running jobs |
 | `<leader>ft` | n | Pick a launch.json command |

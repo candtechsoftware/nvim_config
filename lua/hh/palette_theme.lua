@@ -107,9 +107,7 @@ function M.apply(name, c)
     hl(0, 'HHScope' .. i, { bg = soften(bg, scope_mix) })
   end
   for i, fg in ipairs(c.text_cycle or {}) do hl(0, 'HHTextCycle' .. i, { fg = fg }) end
-  require('hh.scope').setup({ cycle_len = #scope_bgs })
-  require('hh.macros').setup()
-  require('hh.dim').setup({ fg = c.ui_dim })
+  hl(0, 'HHDim', { fg = c.ui_dim })
 end
 
 return M

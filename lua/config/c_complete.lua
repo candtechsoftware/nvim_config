@@ -1,31 +1,10 @@
--- Completion for C-family buffers with no LSP, wired in after/ftplugin/c.lua.
--- complete(): identifiers ranked [local] > [file] > [open] > [project], from the
--- treesitter trees of the open buffers plus the tags file.
+-- Member completion for C-family buffers with no LSP, wired in after/ftplugin/c.lua.
 -- omnifunc(): members after `.`/`->`/`::`. Treesitter resolves the variable's
 -- type, the tags file supplies that type's members.
 local M = {}
 
-local ID_QUERY = '[(identifier) (field_identifier) (type_identifier)] @id'
 local DECL_QUERY = '[(declaration) (parameter_declaration)] @decl'
 local SCOPE_NODES = { function_definition = true, lambda_expression = true }
-local C_FILETYPES = { c = true, cpp = true, objc = true, objcpp = true, metal = true }
-
-local MAX_IDENTS = 4000
-local MAX_OPEN_IDENTS = 2000
-local MAX_TAGS = 300
-
-local RANK_LOCAL, RANK_FILE, RANK_OPEN, RANK_TAG = 0, 1, 2, 3
-local RANK_LABEL = {
-  [RANK_LOCAL] = '[local]',
-  [RANK_FILE] = '[file]',
-  [RANK_OPEN] = '[open]',
-  [RANK_TAG] = '[project]',
-}
-
--- Case-insensitive prefix match. Only the exact word already typed is excluded.
-local function matches(word, base, blow)
-  return word ~= base and word:sub(1, #blow):lower() == blow
-end
 
 local function find_start()
   local line = vim.fn.getline('.')
@@ -50,97 +29,6 @@ local function enclosing_scope(node)
     node = node:parent()
   end
   return node
-end
-
-local function identifiers(node, query, buf, cap)
-  local words, n = {}, 0
-  for _, id in query:iter_captures(node, buf) do
-    n = n + 1
-    if n > cap then break end
-    words[vim.treesitter.get_node_text(id, buf)] = true
-  end
-  return words
-end
-
--- Whole-buffer identifier sets, recollected only when the buffer changes.
-local ident_cache = {}
-
-local function buffer_words(buf, cap)
-  local tick = vim.api.nvim_buf_get_changedtick(buf)
-  local entry = ident_cache[buf]
-  if entry and entry.tick == tick and entry.cap == cap then return entry.words end
-  local root, query = root_and_query(buf, ID_QUERY)
-  local words = root and identifiers(root, query, buf, cap) or {}
-  ident_cache[buf] = { tick = tick, cap = cap, words = words }
-  return words
-end
-
-local function merge(words, rank, base, blow, found)
-  for word in pairs(words) do
-    if matches(word, base, blow) and (found[word] == nil or rank < found[word]) then
-      found[word] = rank
-    end
-  end
-end
-
-function M.complete(findstart, base)
-  if findstart == 1 then return find_start() end
-  local blow = base:lower()
-
-  for buf in pairs(ident_cache) do
-    if not vim.api.nvim_buf_is_loaded(buf) then ident_cache[buf] = nil end
-  end
-
-  local found = {}
-  local cur = vim.api.nvim_get_current_buf()
-  local root, query = root_and_query(cur, ID_QUERY)
-  if root then
-    -- The enclosing function is walked uncapped so [local] is never lost.
-    local row, col = unpack(vim.api.nvim_win_get_cursor(0))
-    local scope = enclosing_scope(root:named_descendant_for_range(row - 1, col, row - 1, col))
-    if scope then
-      merge(identifiers(scope, query, cur, math.huge), RANK_LOCAL, base, blow, found)
-    end
-    merge(buffer_words(cur, MAX_IDENTS), RANK_FILE, base, blow, found)
-  end
-
-  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-    if buf ~= cur and vim.api.nvim_buf_is_loaded(buf) and vim.bo[buf].buflisted
-      and C_FILETYPES[vim.bo[buf].filetype] then
-      merge(buffer_words(buf, MAX_OPEN_IDENTS), RANK_OPEN, base, blow, found)
-    end
-  end
-
-  local list = {}
-  for word, rank in pairs(found) do
-    list[#list + 1] = { word = word, rank = rank }
-  end
-
-  local tags = {}
-  if base ~= '' then
-    local ok, names = pcall(vim.fn.getcompletion, base, 'tag')
-    tags = ok and names or {}
-  end
-  local ntags = 0
-  for _, name in ipairs(tags) do
-    if ntags >= MAX_TAGS then break end
-    -- Tag names can be operators or qualified names; only plain identifiers complete here.
-    if not found[name] and name:match('^[%a_][%w_]*$') and matches(name, base, blow) then
-      found[name] = RANK_TAG
-      list[#list + 1] = { word = name, rank = RANK_TAG }
-      ntags = ntags + 1
-    end
-  end
-
-  table.sort(list, function(a, b)
-    if a.rank ~= b.rank then return a.rank < b.rank end
-    return a.word < b.word
-  end)
-  local items = {}
-  for _, e in ipairs(list) do
-    items[#items + 1] = { word = e.word, menu = RANK_LABEL[e.rank], icase = 1 }
-  end
-  return items
 end
 
 -- Member index parsed from the first tags file on &tags, rebuilt when it changes.

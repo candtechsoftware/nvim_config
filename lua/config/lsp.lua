@@ -79,7 +79,7 @@ end
 -- A function defined only in another unity member is an implicit declaration
 -- in this file's standalone parse, so clangd answers with the call site itself.
 -- The background index knows the real definition, so ask it by name instead.
-function M.goto_definition(win)
+local function goto_definition(win)
   win = win or vim.api.nvim_get_current_win()
   local buf = vim.api.nvim_get_current_buf()
   local name = vim.api.nvim_buf_get_name(buf)
@@ -100,6 +100,20 @@ function M.goto_definition(win)
   })
 end
 
+-- With an LSP the server answers, otherwise the tags file (:Ctags).
+local function goto_definition_or_tag()
+  if next(vim.lsp.get_clients({ bufnr = 0, method = 'textDocument/definition' })) then
+    goto_definition()
+    return
+  end
+  local word = vim.fn.expand('<cword>')
+  if word == '' then return end
+  local ok, err = pcall(vim.cmd, 'tjump ' .. word)
+  if not ok then
+    vim.notify((tostring(err):gsub('^Vim%b():', '')), vim.log.levels.WARN)
+  end
+end
+
 -- Definition in the other split, creating one if needed, keeping focus here.
 local function definition_in_other_window()
   local cur = vim.api.nvim_get_current_win()
@@ -115,7 +129,7 @@ local function definition_in_other_window()
     target = vim.api.nvim_get_current_win()
     vim.api.nvim_set_current_win(cur)
   end
-  M.goto_definition(target)
+  goto_definition(target)
 end
 
 -- Folding is window-local, and LspAttach carries no window.
@@ -131,6 +145,7 @@ local INCOMPLETE = { triggerKind = vim.lsp.protocol.CompletionTriggerKind.Trigge
 
 function M.setup()
   patch_completion_ranges()
+  vim.keymap.set('n', 'gd', goto_definition_or_tag, { desc = 'Go to definition (LSP, else tags)' })
 
   -- Diagnostics are received (float and qf/loclist maps work) but never drawn.
   vim.diagnostic.config({
@@ -158,7 +173,8 @@ function M.setup()
         callback = function() set_folding(buf) end,
       })
       -- Signature help on ( and ,. Without autotrigger nothing re-queries a
-      -- truncated list (clangd caps at 100 items), so do that while its popup is open.
+      -- truncated list (clangd caps at 100 items), so do that while its menu is
+      -- open. Inline <Tab> completion has no menu and must not re-query.
       vim.api.nvim_create_autocmd('InsertCharPre', {
         group = buf_group,
         buf = buf,
@@ -166,14 +182,13 @@ function M.setup()
           if vim.v.char == '(' or vim.v.char == ',' then
             vim.schedule(function() vim.lsp.buf.signature_help({ silent = true }) end)
           end
-          if vim.fn.complete_info({ 'mode' }).mode == 'eval' then
+          if vim.fn.pumvisible() == 1 and vim.fn.complete_info({ 'mode' }).mode == 'eval' then
             vim.schedule(function() vim.lsp.completion.get({ ctx = INCOMPLETE }) end)
           end
         end,
       })
 
       local opts = { buf = buf, silent = true }
-      vim.keymap.set('n', 'gd', M.goto_definition, opts)
       vim.keymap.set('n', 'gv', definition_in_other_window, opts)
       vim.keymap.set('n', 'gD', vim.lsp.buf.declaration, opts)
       vim.keymap.set('n', '<leader>vi', vim.lsp.buf.incoming_calls, opts)

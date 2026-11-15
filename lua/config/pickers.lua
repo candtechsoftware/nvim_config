@@ -55,90 +55,6 @@ local function jai_symbols()
   end)
 end
 
-local function git(args)
-  local root = project.search_root()
-  return vim.system(vim.list_extend({ 'git' }, args), { cwd = root, text = true }):wait(), root
-end
-
--- Local branches, plus remote ones by their short name so `git switch` creates the tracking branch.
-local function branches()
-  local items, seen = {}, {}
-  local res = git({
-    'for-each-ref', '--format=%(refname)%00%(HEAD)%00%(upstream:short)%00%(subject)',
-    'refs/heads', 'refs/remotes',
-  })
-  for line in (res.stdout or ''):gmatch('[^\n]+') do
-    local fields = vim.split(line, '\0', { plain = true })
-    local ref, head, upstream, subject = fields[1], fields[2], fields[3], fields[4]
-    local name = ref and (ref:match('^refs/heads/(.+)') or ref:match('^refs/remotes/[^/]+/(.+)'))
-    if name and name ~= 'HEAD' and not seen[name] then
-      seen[name] = true
-      local remote = ref:match('^refs/remotes/') ~= nil
-      local tracking = upstream ~= '' and (' -> ' .. upstream) or (remote and ' remote' or '')
-      items[#items + 1] = {
-        word = name,
-        kind = head == '*' and '*' or 'B',
-        menu = tracking .. (subject ~= '' and ('  ' .. subject) or ''),
-        info = table.concat(vim.tbl_filter(function(s) return s ~= '' end, {
-          head == '*' and 'current branch' or '',
-          upstream ~= '' and ('tracks ' .. upstream) or '',
-          subject,
-        }), '\n'),
-      }
-    end
-  end
-  return items
-end
-
-local function fuzzy_items(items, arg)
-  if arg == '' then return items end
-  local by_word, words = {}, {}
-  for _, item in ipairs(items) do
-    by_word[item.word] = item
-    words[#words + 1] = item.word
-  end
-  return vim.tbl_map(function(word) return by_word[word] end, vim.fn.matchfuzzy(words, arg))
-end
-
-local function git_status()
-  local res, root = git({ 'status', '--porcelain', '-z' })
-  if res.code ~= 0 then return vim.notify(vim.trim(res.stderr), vim.log.levels.ERROR) end
-  local entries = vim.split(res.stdout, '\0', { trimempty = true })
-  local items = {}
-  local i = 1
-  while i <= #entries do
-    local status = entries[i]:sub(1, 2)
-    items[#items + 1] = { filename = root .. '/' .. entries[i]:sub(4), lnum = 1, text = status }
-    -- A rename or copy is followed by its source path.
-    i = i + (status:match('[RC]') and 2 or 1)
-  end
-  vim.fn.setqflist({}, ' ', { title = 'git status', items = items })
-  vim.cmd('botright copen')
-end
-
-local function git_buffer(args)
-  local res = git(args)
-  if res.code ~= 0 then return vim.notify(vim.trim(res.stderr), vim.log.levels.ERROR) end
-  vim.cmd('botright new')
-  local buf = vim.api.nvim_get_current_buf()
-  vim.bo[buf].buftype = 'nofile'
-  vim.bo[buf].bufhidden = 'wipe'
-  vim.api.nvim_buf_set_lines(buf, 0, -1, false, vim.split(res.stdout, '\n', { trimempty = true }))
-  vim.bo[buf].modifiable = false
-  vim.bo[buf].filetype = 'git'
-  vim.keymap.set('n', 'q', '<cmd>close<CR>', { buf = buf })
-  return buf
-end
-
-local function git_log()
-  local buf = git_buffer({ 'log', '--oneline', '--decorate', '-n', '1000' })
-  if buf then
-    vim.keymap.set('n', '<CR>', function()
-      git_buffer({ 'show', vim.api.nvim_get_current_line():match('^%x+') })
-    end, { buf = buf, desc = 'Show commit' })
-  end
-end
-
 local function has_lsp()
   return next(vim.lsp.get_clients({ bufnr = 0 })) ~= nil
 end
@@ -201,34 +117,13 @@ function M.setup()
     vim.cmd('silent grep! ' .. o.args .. ' ' .. vim.fn.fnameescape(project.search_root()))
     vim.cmd('botright cwindow')
   end, { nargs = '+', desc = 'rg into quickfix, including gitignored files' })
-  cmd('Branch', function(o)
-    -- git switch reports on stderr whether it succeeds or not.
-    local res = git({ 'switch', o.args })
-    vim.notify(vim.trim(res.stderr), res.code == 0 and vim.log.levels.INFO or vim.log.levels.ERROR)
-    if res.code == 0 then vim.cmd.checktime() end
-  end, {
-    nargs = 1,
-    complete = function(arg)
-      return fuzzy_items(branches(), arg)
-    end,
-    desc = 'Switch git branch',
-  })
 
   local map = vim.keymap.set
   map('n', '<leader>ff', function() require('fff').find_files(in_root('Files')) end, { desc = 'Find files' })
   map('n', '<leader>/', function() require('fff').live_grep(in_root('Grep')) end, { desc = 'Grep project' })
-  map('n', '<leader>.', function()
-    local cwd = vim.fn.getcwd()
-    require('fff').live_grep({ cwd = cwd, title = 'Grep in ' .. vim.fs.basename(cwd) })
-  end, { desc = 'Grep cwd' })
   map({ 'n', 'v' }, '<leader>pws', function()
     require('fff').live_grep_under_cursor(in_root('Grep'))
   end, { desc = 'Grep word under cursor / selection' })
-  map('n', '<leader>pWs', function()
-    local opts = in_root('Grep')
-    opts.query = vim.fn.expand('<cWORD>')
-    require('fff').live_grep(opts)
-  end, { desc = 'Grep WORD under cursor' })
   map('n', '<leader>fr', function() require('fff').resume() end, { desc = 'Resume last picker' })
   map('n', '<leader>jg', function()
     require('fff').live_grep({ cwd = JAI_MODULES, title = 'Grep Jai Modules' })
@@ -240,9 +135,6 @@ function M.setup()
   map('n', '<leader>pg', ':Grep ', { desc = 'Grep including gitignored files' })
   map('n', '<leader>ds', document_symbols, { desc = 'Document symbols' })
   map('n', '<leader>ws', workspace_symbols, { desc = 'Workspace symbols' })
-  map('n', '<leader>gs', git_status, { desc = 'Git status' })
-  map('n', '<leader>gc', git_log, { desc = 'Git log' })
-  map('n', '<leader>gb', ':Branch ', { desc = 'Switch git branch' })
 end
 
 return M

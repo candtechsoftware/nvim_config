@@ -159,6 +159,4 @@ for i, bg in ipairs(scope_bgs) do
   hl(0, 'HHScope' .. i, { bg = bg })
 end
 
-require('hh.scope').setup({ cycle_len = #scope_bgs })
-require('hh.macros').setup()
-require('hh.dim').setup({ fg = c.dim })
+hl(0, 'HHDim', { fg = c.dim })

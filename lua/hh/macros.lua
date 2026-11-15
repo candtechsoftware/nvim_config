@@ -1,37 +1,63 @@
--- 4coder-style project #define highlighting plus the yg_*/type keyword
--- patterns. A colorscheme opts in with `require('hh.macros').setup()`.
+-- 4coder-style project #define highlighting plus the yg_*/type keyword rules,
+-- for C-family buffers in every colorscheme. A decoration provider splits each
+-- drawn line into identifiers once and looks every one up in a table, so the
+-- cost does not grow with the number of macros.
 local M = {}
 
 local C_FT = { c = true, cpp = true, objc = true, objcpp = true, metal = true }
 local SOURCE_GLOBS = { '*.h', '*.c', '*.hpp', '*.cpp', '*.cc', '*.hh', '*.m', '*.mm', '*.metal' }
 local SKIP_DIRS = require('config.project').SKIP_DIRS
+local ROOT_MARKERS = { '.git', 'compile_commands.json', '.clangd' }
 
--- matchadd patterns run on every displayed line of every redraw. Past this
--- many names that costs more than the highlighting is worth.
-local MAX_MACROS = 4000
+local ns = vim.api.nvim_create_namespace('hh_macros')
+-- Above treesitter's 100.
+local PRIORITY = 150
 
--- [dir] = { 'MACRO_NAME', ... }
-local macro_cache = {}
--- [dir] = { done_cb, ... } while a scan is in flight, so N windows spawn one
--- scan and all of them get painted when it lands.
-local scan_waiters = {}
--- [winid] = { match id, ... }
-local match_ids = {}
-
--- The project root and the buffer's own directory under it.
-local function project_dirs(buf)
-  return vim.fs.root(buf, { '.git', 'compile_commands.json', '.clangd' }),
-    vim.fs.dirname(vim.api.nvim_buf_get_name(buf))
+-- Storage-class words. A declaration they start reads `STORAGE Type name(`.
+local STORAGE = {}
+for _, w in ipairs({
+  'internal', 'function', 'global', 'local_persist', 'thread_local', 'inline', 'static',
+  'force_inline', 'no_inline', 'read_only', 'write_only', 'shared', 'exported',
+}) do
+  STORAGE[w] = true
 end
 
+-- The prefix macros whose next word is the return type.
+local RETURN_PREFIX = { yg_internal = true, yg_inline = true, arc_internal = true, arc_inline = true }
+
+local WORDS = {}
+for _, w in ipairs({
+  'yg_internal', 'yg_inline', 'yg_global', 'yg_local_persist',
+  'arc_internal', 'arc_inline', 'arc_global', 'arc_local_persist',
+  'thread_local', 'force_inline', 'no_inline', 'read_only', 'write_only', 'shared', 'exported',
+}) do
+  WORDS[w] = 'YgKeyword'
+end
+local function add_types(prefixes, suffixes)
+  for _, p in ipairs(prefixes) do
+    for _, s in ipairs(suffixes) do WORDS[p .. s] = 'YgType' end
+  end
+end
+add_types({ 'u', 's', 'b' }, { '8', '16', '32', '64' })
+add_types({ 'f32', 'f64', 'void', 'Arena', 'Scratch', 'String8', 'R_Handle', 'Direction8' }, { '' })
+add_types({ 'Vec2', 'Vec3', 'Vec4' }, { '', 'F32', 'F64', 'S16', 'S32', 'S64' })
+add_types({ 'Mat3', 'Mat4', 'Quaternion' }, { '', 'F32' })
+add_types({ 'Rng1', 'Rng2' }, { '', 'F32', 'U32', 'U64', 'S16', 'S32' })
+add_types({ 'Entity' }, { '', 'Handle', 'Store', 'Pool', 'Kind', 'Flags' })
+
+-- [root] = { NAME = true } once its scan landed.
+local macros_by_root = {}
+-- [root] = true while a scan is in flight.
+local scanning = {}
+-- [buf] = root, or false for a buffer outside any project.
+local root_of = {}
+local NO_MACROS = {}
+
 local function parse_defines(out)
-  local names, seen = {}, {}
+  local names = {}
   for line in out:gmatch('[^\r\n]+') do
     local name = line:match('#%s*define%s+([A-Za-z_][A-Za-z0-9_]*)')
-    if name and not seen[name] then
-      seen[name] = true
-      names[#names + 1] = name
-    end
+    if name then names[name] = true end
   end
   return names
 end
@@ -62,154 +88,116 @@ local function scan_cmd(dir)
   return cmd
 end
 
--- Calls `done(names)` on the main loop. Cached per directory.
-local function scan_macros(dir, done)
-  if macro_cache[dir] then
-    done(macro_cache[dir])
-    return
-  end
-  if scan_waiters[dir] then
-    table.insert(scan_waiters[dir], done)
-    return
-  end
-  scan_waiters[dir] = { done }
-
-  vim.system(scan_cmd(dir), { text = true }, vim.schedule_wrap(function(res)
-    local callbacks = scan_waiters[dir] or {}
-    scan_waiters[dir] = nil
-    -- rg exits 1 when it finds nothing, which is a valid empty result.
-    local names = parse_defines(res.stdout or '')
-    macro_cache[dir] = names
-    for _, cb in ipairs(callbacks) do
-      cb(names)
-    end
+local function scan(root)
+  if macros_by_root[root] or scanning[root] then return end
+  scanning[root] = true
+  -- rg exits 1 when it finds nothing, which is a valid empty result.
+  vim.system(scan_cmd(root), { text = true }, vim.schedule_wrap(function(res)
+    scanning[root] = nil
+    macros_by_root[root] = parse_defines(res.stdout or '')
+    vim.cmd('redraw!')
   end))
 end
 
--- Calls `done(dir, names)` with the widest directory from `dir` down to
--- `buf_dir` that holds at most MAX_MACROS names. The root of a repo of many
--- projects (~/notes) holds too many, the one project inside it does not.
--- `buf_dir` itself is passed even when it holds too many.
-local function project_macros(dir, buf_dir, done)
-  scan_macros(dir, function(names)
-    local child = buf_dir:sub(#dir + 2):match('^[^/]+')
-    if #names <= MAX_MACROS or not child then
-      done(dir, names)
-    else
-      project_macros(dir .. '/' .. child, buf_dir, done)
+local function attach(buf)
+  local root = vim.fs.root(buf, ROOT_MARKERS)
+  root_of[buf] = root or false
+  if root then scan(root) end
+end
+
+local function mark(buf, row, s, e, group)
+  vim.api.nvim_buf_set_extmark(buf, ns, row, s - 1, {
+    end_col = e - 1, hl_group = group, ephemeral = true, priority = PRIORITY,
+  })
+end
+
+-- `gap` is the text between two words of a declaration.
+local function spaces(gap) return gap:match('^%s+$') ~= nil end
+local function spaces_or_stars(gap) return gap:match('^%s*%**%s*$') ~= nil end
+
+local function paint_line(buf, row)
+  local line = vim.api.nvim_buf_get_lines(buf, row, row + 1, false)[1]
+  if not line or line == '' then return end
+  local macros = macros_by_root[root_of[buf]] or NO_MACROS
+
+  local toks = {}
+  for s, word, e in line:gmatch('%f[%w_]()([%a_][%w_]*)()') do
+    toks[#toks + 1] = { s = s, e = e, word = word }
+  end
+
+  local group = {}
+  for i, t in ipairs(toks) do
+    group[i] = (macros[t.word] and 'YgKeyword') or WORDS[t.word]
+  end
+
+  -- Declaration rules only color words the table left alone, and only look
+  -- ahead, so group[i] is final when token i is reached.
+  for i, t in ipairs(toks) do
+    local ty, name = toks[i + 1], toks[i + 2]
+    local prefix = STORAGE[t.word] or t.word:match('^yg_') or t.word:match('^arc_')
+    if prefix and ty and spaces(line:sub(t.e, ty.s - 1)) then
+      if RETURN_PREFIX[t.word] then group[i + 1] = group[i + 1] or 'YgType' end
+      if name and spaces_or_stars(line:sub(ty.e, name.s - 1)) then
+        if STORAGE[t.word] and ty.word:match('^[A-Z]') then group[i + 1] = group[i + 1] or 'Type' end
+        if line:sub(name.e):match('^%s*%(') then group[i + 2] = group[i + 2] or 'Function' end
+      end
     end
-  end)
-end
-
-local function clear_matches(winid)
-  for _, id in ipairs(match_ids[winid] or {}) do
-    pcall(vim.fn.matchdelete, id, winid)
-  end
-  match_ids[winid] = nil
-end
-
-local STORAGE = 'internal\\|function\\|global\\|local_persist\\|thread_local\\|inline\\|static'
-  .. '\\|force_inline\\|no_inline\\|read_only\\|write_only\\|shared\\|exported'
-
--- The static patterns go in now, the project's #define names when the scan lands.
-local function add_matches(winid)
-  if match_ids[winid] then return end
-  local ids = {}
-  match_ids[winid] = ids
-
-  local function add(group, pattern, priority)
-    vim.api.nvim_win_call(winid, function()
-      ids[#ids + 1] = vim.fn.matchadd(group, pattern, priority or 100)
-    end)
-  end
-
-  add('YgKeyword', '\\<\\(yg\\|arc\\)_\\(internal\\|inline\\|global\\|local_persist\\)\\>')
-  add('YgType',
-    '\\<\\([usb]\\(8\\|16\\|32\\|64\\)\\|f\\(32\\|64\\)\\|void\\|Vec[234]\\(F32\\|F64\\|S16\\|S32\\|S64\\)\\?\\|Mat[34]\\(F32\\)\\?\\|Quaternion\\(F32\\)\\?\\|Rng[12]\\(F32\\|U32\\|U64\\|S16\\|S32\\)\\?\\|Arena\\|Scratch\\|String8\\|R_Handle\\|Entity\\(Handle\\|Store\\|Pool\\|Kind\\|Flags\\)\\?\\|Direction8\\)\\>')
-  -- Return type after a yg/arc prefix macro.
-  add('YgType', '\\<\\(yg\\|arc\\)_\\(internal\\|inline\\)\\s\\+\\zs\\w\\+\\ze')
-  -- PREFIX TYPE name( and PREFIX TYPE *name(
-  add('Function', '\\<\\(arc\\|yg\\)_\\w\\+\\s\\+\\w\\+\\s\\+\\zs\\w\\+\\ze\\s*(')
-  add('Function', '\\<\\(arc\\|yg\\)_\\w\\+\\s\\+\\w\\+\\s*\\*\\s*\\zs\\w\\+\\ze\\s*(')
-  add('Function', '\\<\\(' .. STORAGE .. '\\)\\s\\+\\w\\+\\s\\+\\zs\\w\\+\\ze\\s*(')
-  add('Function', '\\<\\(' .. STORAGE .. '\\)\\s\\+\\w\\+\\s*\\*\\+\\s*\\zs\\w\\+\\ze\\s*(')
-  -- PascalCase type after a storage-class macro; uppercase-first skips `const`, `int`.
-  add('Type', '\\<\\(' .. STORAGE .. '\\)\\s\\+\\zs[A-Z]\\w*\\ze\\s*\\*\\?\\s*\\w')
-  add('YgKeyword',
-    '\\<\\(thread_local\\|force_inline\\|no_inline\\|read_only\\|write_only\\|shared\\|exported\\)\\>')
-
-  local root, buf_dir = project_dirs(vim.api.nvim_win_get_buf(winid))
-  if not root then return end
-
-  project_macros(root, buf_dir, function(_, macros)
-    -- The window may be gone or re-matched while the scan was in flight.
-    if not vim.api.nvim_win_is_valid(winid) or match_ids[winid] ~= ids then return end
-    if #macros > MAX_MACROS then return end
-    -- Priority 200 beats the Function patterns; chunks of 50 stay under the
-    -- regex engine's limits.
-    for i = 1, #macros, 50 do
-      local chunk = vim.list_slice(macros, i, i + 49)
-      add('YgKeyword', '\\<\\(' .. table.concat(chunk, '\\|') .. '\\)\\>', 200)
-    end
-  end)
-end
-
--- matchadd is window-local and buffer-agnostic, so a window that switches to a
--- non-C buffer has to drop its matches.
-local function refresh(winid)
-  if not vim.api.nvim_win_is_valid(winid) then return end
-  local buf = vim.api.nvim_win_get_buf(winid)
-  if C_FT[vim.bo[buf].filetype] then
-    add_matches(winid)
-  else
-    clear_matches(winid)
+    if group[i] then mark(buf, row, t.s, t.e, group[i]) end
   end
 end
 
-local function refresh_all()
-  for _, win in ipairs(vim.api.nvim_list_wins()) do
-    clear_matches(win)
-    refresh(win)
-  end
+local function set_default_links()
+  vim.api.nvim_set_hl(0, 'YgKeyword', { link = 'Macro', default = true })
+  vim.api.nvim_set_hl(0, 'YgType', { link = 'Type', default = true })
 end
 
 function M.setup()
+  set_default_links()
   local group = vim.api.nvim_create_augroup('HHMacroKeywords', { clear = true })
-
-  vim.api.nvim_create_autocmd({ 'BufWinEnter', 'FileType', 'WinEnter' }, {
-    group = group,
-    callback = function() refresh(vim.api.nvim_get_current_win()) end,
-  })
-  vim.api.nvim_create_autocmd('WinClosed', {
+  vim.api.nvim_create_autocmd('ColorScheme', { group = group, callback = set_default_links })
+  vim.api.nvim_create_autocmd('FileType', {
     group = group,
     callback = function(ev)
-      local wid = tonumber(ev.match)
-      if wid then match_ids[wid] = nil end
+      if C_FT[ev.match] then
+        attach(ev.buf)
+      else
+        root_of[ev.buf] = nil
+      end
+    end,
+  })
+  vim.api.nvim_create_autocmd('BufWipeout', {
+    group = group,
+    callback = function(ev) root_of[ev.buf] = nil end,
+  })
+
+  vim.api.nvim_set_decoration_provider(ns, {
+    on_win = function(_, _, buf)
+      return root_of[buf] ~= nil
+    end,
+    on_line = function(_, _, buf, row)
+      paint_line(buf, row)
     end,
   })
 
   vim.api.nvim_create_user_command('HHMacroDump', function()
-    local root, buf_dir = project_dirs(0)
+    local root = root_of[vim.api.nvim_get_current_buf()]
     if not root then
-      vim.notify('HH: no project root (need .git, compile_commands.json, or .clangd)',
-        vim.log.levels.WARN)
+      vim.notify('HH: no project root (need .git, compile_commands.json, or .clangd)', vim.log.levels.WARN)
       return
     end
-    project_macros(root, buf_dir, function(dir, macros)
-      vim.notify(('HH: root = %s\nHH: %d #define names%s\nHH: first 20 = %s')
-        :format(dir, #macros, #macros > MAX_MACROS and ', too many to highlight' or '',
-          table.concat(vim.list_slice(macros, 1, 20), ', ')),
-        vim.log.levels.INFO)
-    end)
+    local names = vim.tbl_keys(macros_by_root[root] or {})
+    table.sort(names)
+    vim.notify(('HH: root = %s\nHH: %d #define names\nHH: first 20 = %s')
+      :format(root, #names, table.concat(vim.list_slice(names, 1, 20), ', ')))
   end, { desc = 'Show the #define names the macro indexer found' })
 
   vim.api.nvim_create_user_command('HHMacroRescan', function()
-    macro_cache = {}
-    refresh_all()
-    vim.notify('HH: rescanning project macros', vim.log.levels.INFO)
+    macros_by_root = {}
+    for _, root in pairs(root_of) do
+      if root then scan(root) end
+    end
+    vim.notify('HH: rescanning project macros')
   end, { desc = 'Re-scan the project for #define names' })
-
-  refresh_all()
 end
 
 return M

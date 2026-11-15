@@ -8,10 +8,9 @@ vim.g.colors_name = 'naysayer'
 -- ~/gits/coder/4coder-non-source/themes/theme-naysayer.4coder.
 --
 -- Tan text on dark teal, white keywords, green comments, teal strings, pale
--- teal literals and builtin types, and a mid green for macros and the
--- preprocessor. Everything else is the text color, the way his emacs leaves
--- it: functions, identifiers, user types, named constants, operators and
--- punctuation.
+-- teal literals and named constants, and a mid green for types, macros, the
+-- preprocessor, operators and punctuation. Functions and identifiers are the
+-- text color.
 local c = {
   bg = '#062329',      -- defcolor_back
   fg = '#d0b892',      -- defcolor_text_default: text, functions, identifiers
@@ -19,8 +18,8 @@ local c = {
   white = '#ffffff',   -- keywords
   comment = '#53d549',
   string = '#3ad0b5',
-  constant = '#87ffde', -- numbers, bools, builtin types, escapes
-  preproc = '#8cde94', -- macros, preproc
+  constant = '#87ffde', -- numbers, bools, named constants, escapes
+  preproc = '#8cde94', -- types, macros, preproc, operators, punctuation
 
   cursor = '#53d549',
   cursor_insert = '#ffaa00',
@@ -74,12 +73,12 @@ paint({ fg = c.white }, {
   'Keyword', 'Statement', 'Conditional', 'Repeat', 'Label', 'Exception', 'StorageClass',
 })
 paint({ fg = c.preproc }, {
-  'Structure', 'Typedef', 'Macro',
-  'PreProc', 'Include', 'Define', 'PreCondit', 'Special',
+  'Type', 'Structure', 'Typedef', 'Macro',
+  'PreProc', 'Include', 'Define', 'PreCondit', 'Special', 'Operator', 'Delimiter',
 })
 paint({ fg = c.string }, { 'String', 'Character' })
-paint({ fg = c.constant }, { 'Constant', 'Number', 'Float', 'Boolean', 'SpecialChar', 'Type' })
-paint({ fg = c.fg }, { 'Function', 'Identifier', 'Operator', 'Delimiter' })
+paint({ fg = c.constant }, { 'Constant', 'Number', 'Float', 'Boolean', 'SpecialChar' })
+paint({ fg = c.fg }, { 'Function', 'Identifier' })
 paint({ fg = c.comment }, { 'Comment' })
 hl(0, 'SpecialComment', { fg = c.ok })
 
@@ -124,7 +123,7 @@ local links = {
 
   ['@boolean'] = 'Boolean',
 
-  ['@constant'] = 'Identifier',
+  ['@constant'] = 'Constant',
   ['@constant.builtin'] = 'Constant',
   ['@constant.macro'] = 'Macro',
 
@@ -143,9 +142,9 @@ local links = {
   ['@property'] = 'Identifier',
   ['@field'] = 'Identifier',
 
-  ['@type'] = 'Identifier',
+  ['@type'] = 'Type',
   ['@type.builtin'] = 'Type',
-  ['@type.definition'] = 'Identifier',
+  ['@type.definition'] = 'Type',
 
   ['@keyword'] = 'Keyword',
   ['@keyword.function'] = 'Keyword',
@@ -195,6 +194,4 @@ for i, bg in ipairs(scope_bgs) do
   hl(0, 'HHScope' .. i, { bg = bg })
 end
 
-require('hh.scope').setup({ cycle_len = #scope_bgs })
-require('hh.macros').setup()
-require('hh.dim').setup({ fg = c.dim })
+hl(0, 'HHDim', { fg = c.dim })

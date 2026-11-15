@@ -149,5 +149,4 @@ end
 
 -- No lua/hh/scope.lua: Fleury's back_cycle keeps the plain background through
 -- every depth real code reaches.
-require('hh.macros').setup()
-require('hh.dim').setup({ fg = c.dim })
+hl(0, 'HHDim', { fg = c.dim })

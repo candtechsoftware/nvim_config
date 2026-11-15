@@ -71,27 +71,57 @@ local COMMENT_LINE = [[\v^\s*(//|#|--|"|'|/\*|\*)]]
 map('n', ']c', function() vim.fn.search(COMMENT_LINE, 'W') end, { desc = 'Next comment' })
 map('n', '[c', function() vim.fn.search(COMMENT_LINE, 'bW') end, { desc = 'Previous comment' })
 
--- Completion only ever opens from <Tab>. With an LSP: native LSP completion.
--- Without one: configured omni after `.`/`->`/`::`, the buffer's completefunc when it has
--- one (C, see config/c_complete.lua), else keyword completion.
-local function at_member_access()
-  local before = vim.fn.getline('.'):sub(1, vim.fn.col('.') - 1)
-  return before:match('%.%s*[%w_]*$') or before:match('%->%s*[%w_]*$') or before:match('::%s*[%w_]*$')
+-- <Tab> completes inline, with no menu: the first match goes into the text and
+-- <Tab> again cycles. Typing `.`, `->` or `::` opens a member menu by itself,
+-- from the LSP or, in C without one, the tags omnifunc (config/c_complete.lua).
+local INLINE = ''
+local MENU = 'menuone,noselect,fuzzy'
+vim.o.completeopt = INLINE
+
+local C_FAMILY = { c = true, cpp = true, objc = true, objcpp = true, metal = true }
+
+local function has_lsp_completion()
+  return next(vim.lsp.get_clients({ bufnr = 0, method = 'textDocument/completion' })) ~= nil
+end
+
+local function completing()
+  return vim.fn.complete_info({ 'mode' }).mode ~= ''
 end
 
 map('i', '<Tab>', function()
-  if vim.fn.pumvisible() == 1 then return '<C-n>' end
-  if next(vim.lsp.get_clients({ bufnr = 0, method = 'textDocument/completion' })) then
+  if completing() then return '<C-n>' end
+  vim.o.completeopt = INLINE
+  if has_lsp_completion() then
     vim.schedule(vim.lsp.completion.get)
     return ''
   end
-  if at_member_access() and vim.bo.omnifunc ~= '' then return '<C-x><C-o>' end
-  if vim.bo.completefunc ~= '' then return '<C-x><C-u>' end
   return '<C-n>'
 end, { expr = true, desc = 'Complete' })
 map('i', '<S-Tab>', function()
-  return vim.fn.pumvisible() == 1 and '<C-p>' or '<S-Tab>'
+  return completing() and '<C-p>' or '<S-Tab>'
 end, { expr = true, desc = 'Previous completion' })
+
+vim.api.nvim_create_autocmd('InsertCharPre', {
+  group = vim.api.nvim_create_augroup('MemberCompletion', {}),
+  callback = function()
+    local prev = vim.fn.getline('.'):sub(vim.fn.col('.') - 1, vim.fn.col('.') - 1)
+    local char = vim.v.char
+    local member = char == '.' or (char == '>' and prev == '-') or (char == ':' and prev == ':')
+    local lsp = has_lsp_completion()
+    if member and (lsp or C_FAMILY[vim.bo.filetype]) then
+      vim.schedule(function()
+        if vim.fn.mode() ~= 'i' then return end
+        vim.o.completeopt = MENU
+        if lsp then
+          vim.lsp.completion.get()
+        else
+          vim.api.nvim_feedkeys(vim.keycode('<C-x><C-o>'), 'n', false)
+        end
+      end)
+    end
+  end,
+  desc = 'Open the member menu after . -> ::',
+})
 map('i', '<CR>', function()
   if vim.fn.pumvisible() == 0 then return '<CR>' end
   return vim.fn.complete_info({ 'selected' }).selected ~= -1 and '<C-y>' or '<C-e><CR>'
