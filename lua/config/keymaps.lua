@@ -88,8 +88,13 @@ local function completing()
   return vim.fn.complete_info({ 'mode' }).mode ~= ''
 end
 
+local function at_indent()
+  return vim.fn.getline('.'):sub(1, vim.fn.col('.') - 1):match('^%s*$') ~= nil
+end
+
 map('i', '<Tab>', function()
   if completing() then return '<C-n>' end
+  if at_indent() then return '<Tab>' end
   vim.o.completeopt = INLINE
   if has_lsp_completion() then
     vim.schedule(vim.lsp.completion.get)
