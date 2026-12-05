@@ -1,0 +1,15 @@
+require('hh.palette_theme').apply('lb-black', {
+  bg = '#000000', bg1 = '#1a1a1a', bg2 = '#1a1a1a', bg3 = '#1a1a1a',
+  fg = '#d3b58d', ui_dim = '#87919d',
+  cursor = '#89e2a1', cursor_insert = '#f8ad34', cursor_replace = '#ff0000', cursor_fg = '#1a1a1a',
+  selection = '#0000ff', search_active = '#cd6889', search_inactive = '#484648',
+  bracket = '#fcedfc',
+  code_identifier = '#bfc9db', code_comment = '#ffff00',
+  code_string = '#bebebe', code_number = '#d699b5', code_value = '#7fffd4',
+  code_function = '#d3b58d', code_type = '#98fb98', code_keyword = '#ffffff',
+  code_operation = '#d3b58d', code_punctuation = '#d3b58d', code_highlight = '#d89b75',
+  code_warning = '#e4d97d', code_error = '#ff0000', code_macro = '#e0ad82',
+  code_note = '#e0ad82', code_addition = '#33b333', code_deletion = '#e64d4d',
+  region_addition = '#226022', region_deletion = '#772222',
+  scope_bgs = { '#050402', '#0a0804', '#0f0c06', '#141008', '#19140a' }, scope_mix = 1,
+})
