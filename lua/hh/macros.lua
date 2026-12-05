@@ -33,17 +33,18 @@ for _, w in ipairs({
 }) do
   WORDS[w] = 'YgKeyword'
 end
-local function add_types(prefixes, suffixes)
+local function add_types(group, prefixes, suffixes)
   for _, p in ipairs(prefixes) do
-    for _, s in ipairs(suffixes) do WORDS[p .. s] = 'YgType' end
+    for _, s in ipairs(suffixes) do WORDS[p .. s] = group end
   end
 end
-add_types({ 'u', 's', 'b' }, { '8', '16', '32', '64' })
-add_types({ 'f32', 'f64', 'void', 'Arena', 'Scratch', 'String8', 'R_Handle', 'Direction8' }, { '' })
-add_types({ 'Vec2', 'Vec3', 'Vec4' }, { '', 'F32', 'F64', 'S16', 'S32', 'S64' })
-add_types({ 'Mat3', 'Mat4', 'Quaternion' }, { '', 'F32' })
-add_types({ 'Rng1', 'Rng2' }, { '', 'F32', 'U32', 'U64', 'S16', 'S32' })
-add_types({ 'Entity' }, { '', 'Handle', 'Store', 'Pool', 'Kind', 'Flags' })
+add_types('YgType', { 'u', 's', 'b', 'i' }, { '8', '16', '32', '64' })
+add_types('YgType', { 'f32', 'f64', 'void', 'usize', 'isize', 'uptr', 'iptr' }, { '' })
+add_types('YgUserType', { 'Arena', 'Scratch', 'String8', 'R_Handle', 'Direction8' }, { '' })
+add_types('YgUserType', { 'Vec2', 'Vec3', 'Vec4' }, { '', 'F32', 'F64', 'S16', 'S32', 'S64' })
+add_types('YgUserType', { 'Mat3', 'Mat4', 'Quaternion' }, { '', 'F32' })
+add_types('YgUserType', { 'Rng1', 'Rng2' }, { '', 'F32', 'U32', 'U64', 'S16', 'S32' })
+add_types('YgUserType', { 'Entity' }, { '', 'Handle', 'Store', 'Pool', 'Kind', 'Flags' })
 
 -- [root] = { NAME = true } once its scan landed.
 local macros_by_root = {}
@@ -136,9 +137,9 @@ local function paint_line(buf, row)
     local ty, name = toks[i + 1], toks[i + 2]
     local prefix = STORAGE[t.word] or t.word:match('^yg_') or t.word:match('^arc_')
     if prefix and ty and spaces(line:sub(t.e, ty.s - 1)) then
-      if RETURN_PREFIX[t.word] then group[i + 1] = group[i + 1] or 'YgType' end
+      if RETURN_PREFIX[t.word] then group[i + 1] = group[i + 1] or 'YgUserType' end
       if name and spaces_or_stars(line:sub(ty.e, name.s - 1)) then
-        if STORAGE[t.word] and ty.word:match('^[A-Z]') then group[i + 1] = group[i + 1] or 'Type' end
+        if STORAGE[t.word] and ty.word:match('^[A-Z]') then group[i + 1] = group[i + 1] or 'YgUserType' end
         if line:sub(name.e):match('^%s*%(') then group[i + 2] = group[i + 2] or 'Function' end
       end
     end
@@ -149,6 +150,7 @@ end
 local function set_default_links()
   vim.api.nvim_set_hl(0, 'YgKeyword', { link = 'Macro', default = true })
   vim.api.nvim_set_hl(0, 'YgType', { link = 'Type', default = true })
+  vim.api.nvim_set_hl(0, 'YgUserType', { link = 'YgType', default = true })
 end
 
 function M.setup()

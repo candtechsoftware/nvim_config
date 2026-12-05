@@ -7,10 +7,10 @@ vim.g.colors_name = 'naysayer'
 -- Jonathan Blow's colors, ported from
 -- ~/gits/coder/4coder-non-source/themes/theme-naysayer.4coder.
 --
--- Tan text on dark teal, white keywords, green comments, teal strings, pale
--- teal literals and named constants, and a mid green for types, macros, the
--- preprocessor, operators and punctuation. Functions and identifiers are the
--- text color.
+-- Matches ~/.config/emacs/lisp/jb-theme.el: tan text on dark teal, white
+-- keywords, green comments, teal strings, and a mid green for base types,
+-- literals, macros and the preprocessor. User types, functions, identifiers,
+-- operators and punctuation are the text color.
 local c = {
   bg = '#062329',      -- defcolor_back
   fg = '#d0b892',      -- defcolor_text_default: text, functions, identifiers
@@ -18,8 +18,7 @@ local c = {
   white = '#ffffff',   -- keywords
   comment = '#53d549',
   string = '#3ad0b5',
-  constant = '#87ffde', -- numbers, bools, named constants, escapes
-  preproc = '#8cde94', -- types, macros, preproc, operators, punctuation
+  preproc = '#8cde94', -- base types, literals, macros, preproc, escapes
 
   cursor = '#53d549',
   cursor_insert = '#ffaa00',
@@ -73,12 +72,13 @@ paint({ fg = c.white }, {
   'Keyword', 'Statement', 'Conditional', 'Repeat', 'Label', 'Exception', 'StorageClass',
 })
 paint({ fg = c.preproc }, {
-  'Type', 'Structure', 'Typedef', 'Macro',
-  'PreProc', 'Include', 'Define', 'PreCondit', 'Special', 'Operator', 'Delimiter',
+  'Type', 'Macro', 'PreProc', 'Include', 'Define', 'PreCondit',
+  'Constant', 'Number', 'Float', 'Boolean', 'SpecialChar',
 })
-paint({ fg = c.string }, { 'String', 'Character' })
-paint({ fg = c.constant }, { 'Constant', 'Number', 'Float', 'Boolean', 'SpecialChar' })
-paint({ fg = c.fg }, { 'Function', 'Identifier' })
+paint({ fg = c.string }, { 'String', 'Character', 'Special' })
+paint({ fg = c.fg }, {
+  'Function', 'Identifier', 'Operator', 'Delimiter', 'Structure', 'Typedef', 'UserType',
+})
 paint({ fg = c.comment }, { 'Comment' })
 hl(0, 'SpecialComment', { fg = c.ok })
 
@@ -101,10 +101,10 @@ hl(0, 'PmenuThumb', { bg = c.sel_soft })
 -- alone, which options.lua strips. Without an fg of their own they vanish.
 paint({ fg = c.warning }, { 'PmenuMatch', 'PmenuMatchSel' })
 
--- YgKeyword/YgType are what lua/hh/macros.lua paints project macros and base types with.
 local links = {
   YgKeyword = 'Macro',
   YgType = 'Type',
+  YgUserType = 'UserType',
 
   ['@comment'] = 'Comment',
   ['@comment.documentation'] = 'Comment',
@@ -135,16 +135,16 @@ local links = {
   ['@function.builtin'] = 'Function',
 
   ['@variable'] = 'Identifier',
-  ['@variable.builtin'] = 'Special',
+  ['@variable.builtin'] = 'Identifier',
   ['@variable.parameter'] = 'Identifier',
   ['@variable.member'] = 'Identifier',
 
   ['@property'] = 'Identifier',
   ['@field'] = 'Identifier',
 
-  ['@type'] = 'Type',
+  ['@type'] = 'UserType',
   ['@type.builtin'] = 'Type',
-  ['@type.definition'] = 'Type',
+  ['@type.definition'] = 'UserType',
 
   ['@keyword'] = 'Keyword',
   ['@keyword.function'] = 'Keyword',

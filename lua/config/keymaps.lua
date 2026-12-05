@@ -71,12 +71,9 @@ local COMMENT_LINE = [[\v^\s*(//|#|--|"|'|/\*|\*)]]
 map('n', ']c', function() vim.fn.search(COMMENT_LINE, 'W') end, { desc = 'Next comment' })
 map('n', '[c', function() vim.fn.search(COMMENT_LINE, 'bW') end, { desc = 'Previous comment' })
 
--- <Tab> completes inline, with no menu: the first match goes into the text and
--- <Tab> again cycles. Typing `.`, `->` or `::` opens a member menu by itself,
--- from the LSP or, in C without one, the tags omnifunc (config/c_complete.lua).
-local INLINE = ''
-local MENU = 'menuone,noselect,fuzzy'
-vim.o.completeopt = INLINE
+local TAB_MENU = 'menuone,noinsert,fuzzy'
+local MEMBER_MENU = 'menuone,noselect,fuzzy'
+vim.o.completeopt = TAB_MENU
 
 local C_FAMILY = { c = true, cpp = true, objc = true, objcpp = true, metal = true }
 
@@ -95,7 +92,7 @@ end
 map('i', '<Tab>', function()
   if completing() then return '<C-n>' end
   if at_indent() then return '<Tab>' end
-  vim.o.completeopt = INLINE
+  vim.o.completeopt = TAB_MENU
   if has_lsp_completion() then
     vim.schedule(vim.lsp.completion.get)
     return ''
@@ -116,7 +113,7 @@ vim.api.nvim_create_autocmd('InsertCharPre', {
     if member and (lsp or C_FAMILY[vim.bo.filetype]) then
       vim.schedule(function()
         if vim.fn.mode() ~= 'i' then return end
-        vim.o.completeopt = MENU
+        vim.o.completeopt = MEMBER_MENU
         if lsp then
           vim.lsp.completion.get()
         else

@@ -174,7 +174,7 @@ function M.setup()
       })
       -- Signature help on ( and ,. Without autotrigger nothing re-queries a
       -- truncated list (clangd caps at 100 items), so do that while its menu is
-      -- open. Inline <Tab> completion has no menu and must not re-query.
+      -- open.
       vim.api.nvim_create_autocmd('InsertCharPre', {
         group = buf_group,
         buf = buf,
