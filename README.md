@@ -130,15 +130,18 @@ saves your files first. Saving `project.4coder` rebinds the keys.
 
 Commands run in a terminal in a bottom pane that does not take focus: colours
 stay, and `i` in the pane types into the program (lldb, a game reading
-input), `<C-\><C-n>` stops typing. `out` names the terminal (default
+input), `<Esc>` stops typing. `out` names the terminal (default
 `*compilation*`); starting a command replaces whatever ran under that name.
+The pane closes by itself when a command exits 0 with nothing in quickfix.
 `q` closes the pane and the job keeps running, `<leader>o` brings it back,
 `<C-c>` in the pane or `<leader>x` stops it, and `g` in the pane or
 `<leader>r` anywhere runs it again.
 
-When a command exits, its error locations become the quickfix list and are
-marked in the files. `<M-n>` / `<M-p>` step through them, and `<CR>` on an
-output line jumps to it. Errors are read from the program's raw output, so
+When a command exits, its errors become the quickfix list and are marked in
+the files. `<M-n>` / `<M-p>` step through them, from the pane too, stopping
+once per error: clang `note:` lines, Jai `Info:` and `...` lines and a second
+message for the same line are left out. `<CR>` on any output line, those
+included, jumps to it. Errors are read from the program's raw output, so
 the pane wrapping a long line does not lose them. One errorformat covers Jai,
 clang, gcc, zig, MSVC, Odin, Rust, CMake and ESLint.
 

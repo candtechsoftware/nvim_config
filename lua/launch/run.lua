@@ -72,7 +72,17 @@ end
 -- New errors become the current list. A clean run empties the launch list in
 -- place and leaves whatever list you are on alone.
 local function to_quickfix(o)
-  local items = errors(o.root, o.lines)
+  -- One stop per error for <M-n>. The lines a compiler adds after an error
+  -- (clang `note:`, Jai `Info:` and `...`, another message for the same line)
+  -- stay out; <CR> on them in the output still jumps.
+  local items = {}
+  for _, item in ipairs(errors(o.root, o.lines)) do
+    local prev = items[#items]
+    local text = item.text:lower()
+    local follow_up = text:find('^note') or text:find('^info') or text:find('^%.%.%.')
+      or (prev ~= nil and prev.bufnr == item.bufnr and prev.lnum == item.lnum)
+    if not follow_up then items[#items + 1] = item end
+  end
   local what = { items = items, title = 'launch: ' .. o.command.name }
   if #items > 0 and (qf_id == 0 or vim.fn.getqflist({ id = 0 }).id ~= qf_id) then
     vim.fn.setqflist({}, ' ', what)
@@ -113,6 +123,7 @@ end
 -- without taking focus.
 local function show(buf)
   if pane_valid() then
+    vim.wo[pane_win].winfixbuf = false
     vim.api.nvim_win_set_buf(pane_win, buf)
   else
     pane_win = vim.api.nvim_open_win(buf, false, { split = 'below', win = -1, height = HEIGHT })
@@ -126,6 +137,9 @@ local function show(buf)
     wo.spell = false
     wo.list = false
   end
+  -- Pinned to its terminal, so <M-n> from the pane opens the file in another
+  -- window. The swap above has to lift it first.
+  vim.wo[pane_win].winfixbuf = true
   vim.api.nvim_win_set_cursor(pane_win, { vim.api.nvim_buf_line_count(buf), 0 })
 end
 
@@ -149,8 +163,11 @@ local function jump(out)
   end
 end
 
--- Normal-mode keys in the terminal. In terminal mode (i) keys go to the program.
+-- Keys in the terminal. In terminal mode (i) every key but <Esc> goes to the
+-- program.
 local function set_keys(buf, out)
+  vim.keymap.set('t', '<Esc>', [[<C-\><C-n>]],
+    { buf = buf, desc = 'launch: stop typing into the program' })
   vim.keymap.set('n', '<CR>', function() jump(out) end,
     { buf = buf, desc = 'launch: jump to the error on this line' })
   vim.keymap.set('n', 'q', '<cmd>close<CR>',
@@ -202,8 +219,13 @@ function M.start(command, root)
         o.job = nil
         -- Output need not end in a newline; its last line counts too.
         collect(o, { '', '' })
-        vim.notify(('launch: %s exited %d, %d error(s)'):format(command.name, code, to_quickfix(o)),
+        local count = to_quickfix(o)
+        vim.notify(('launch: %s exited %d, %d error(s)'):format(command.name, code, count),
           code == 0 and vim.log.levels.INFO or vim.log.levels.WARN)
+        -- A clean finish has nothing to look at; <leader>o shows it again.
+        if code == 0 and count == 0 and pane_valid() and vim.api.nvim_win_get_buf(pane_win) == o.buf then
+          vim.api.nvim_win_close(pane_win, false)
+        end
       end,
     })
   end)

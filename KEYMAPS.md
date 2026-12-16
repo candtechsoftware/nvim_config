@@ -112,7 +112,7 @@ In a cmdline popup: `<Tab>` picks, `<Up>`/`<Down>` walk history.
 | `<leader>x` | n | Stop running jobs |
 | `<leader>ft` | n | Pick a project.4coder command |
 | `<CR>` / `g` / `q` / `<C-c>` | n | In output: jump to error / rerun / close / stop the job |
-| `i` / `<C-\><C-n>` | n / t | In output: type into the program / stop typing |
+| `i` / `<Esc>` | n / t | In output: type into the program / stop typing |
 
 ## Notes (config/notes.lua)
 
