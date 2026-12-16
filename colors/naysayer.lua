@@ -65,6 +65,9 @@ paint({ bg = c.cursor }, { 'Cursor', 'lCursor' })
 hl(0, 'CursorNormal', { fg = c.bg, bg = c.cursor })
 hl(0, 'CursorInsert', { fg = c.bg, bg = c.cursor_insert })
 hl(0, 'CursorReplace', { fg = c.bg, bg = c.cursor_replace })
+-- Native multicursors. Kitty's multiple-cursor protocol needs both colors set.
+hl(0, 'MCursor', { fg = c.bg, bg = c.cursor })
+hl(0, 'MCursorVisual', { link = 'Visual' })
 vim.o.guicursor = 'n-v-c-o:block-CursorNormal,i-ci-ve:block-CursorInsert,r-cr:block-CursorReplace'
 
 -- Syntax

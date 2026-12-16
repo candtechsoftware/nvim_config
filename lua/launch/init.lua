@@ -1,266 +1,214 @@
--- Per-project commands, read from <root>/launch.json (JSON with comments):
+-- Per-project commands from the project.4coder that 4coder reads:
 --
---   {
---     "<F1>": "./build.sh",
---     "<F4>": { "cmd": "./build.sh && ./build/game", "out": "*run*" },
---     "linux": { "<F1>": "./build_linux.sh" }
---   }
+--   commands = {
+--     .build = { .win = "build.bat", .mac = "./build.sh", .out = "*compilation*", .save_dirty_files = true, },
+--   };
+--   fkey_command = { .F1 = "build", };
 --
--- Each key is a normal-mode mapping, bound while a file from the project is
--- current. `out` names the output buffer, *compilation* by default. A
--- mac/linux/windows table overrides the top-level entries on that platform.
--- Without a launch.json, :Make and <leader>b run the detected build command.
+-- A command runs this OS's line (.win, .linux or .mac) in the directory that
+-- holds project.4coder. fkey_command keys are bound while a file under that
+-- directory is current, and <leader>ft picks any command. :Make and <leader>b
+-- run the build command detected from the project's files.
 local M = {}
 
 local run = require('launch.run')
 local project = require('config.project')
 local detect_build = require('launch.make').detect
-local detect_run = require('launch.make').detect_run
 
 local DEFAULT_OUT = '*compilation*'
-local RUN_OUT = '*run*'
 
 local sysname = vim.uv.os_uname().sysname:lower()
-local OS = sysname == 'darwin' and 'mac' or sysname == 'linux' and 'linux' or 'windows'
-local PLATFORMS = { mac = true, linux = true, windows = true }
+local OS = sysname == 'darwin' and 'mac' or sysname == 'linux' and 'linux' or 'win'
 
+-- The directory holding the current project.4coder, false without one.
 local current_root = nil
--- The current root's entries, each { key, cmd, out, prev }. prev is the
--- mapping the key shadowed, restored when the project changes.
-local entries = {}
+-- Its commands, sorted by name, each { name, cmd, out, save }.
+local commands = {}
+-- Its fkey_command keys, each { key, command, prev }. prev is the mapping the
+-- key shadowed, restored when the project changes.
+local bindings = {}
 -- BufEnter fires on every buffer switch, so roots are cached per directory.
 local root_by_dir = {}
-local reported_bad_json = {}
 
--- Output buffers, quickfix and help keep the current project, so a build key
--- pressed in the output pane rebuilds the same project.
-local function buffer_root()
-  if vim.bo.buftype ~= '' and current_root then
-    return current_root
+-- project.4coder is C-like: `name = value;` statements whose values are
+-- strings, identifiers, numbers and { .field = value, value, } compounds.
+-- Strings come back as Lua strings, identifiers (true, paths) as their text.
+local function parse_4coder(text)
+  local tokens = {}
+  local pos = 1
+  while pos <= #text do
+    local c = text:sub(pos, pos)
+    if c:match('%s') then
+      pos = pos + 1
+    elseif text:sub(pos, pos + 1) == '//' then
+      pos = (text:find('\n', pos, true) or #text) + 1
+    elseif text:sub(pos, pos + 1) == '/*' then
+      pos = (select(2, text:find('*/', pos + 2, true)) or #text) + 1
+    elseif c == '"' then
+      local stop = pos + 1
+      while stop <= #text and text:sub(stop, stop) ~= '"' do
+        stop = stop + (text:sub(stop, stop) == '\\' and 2 or 1)
+      end
+      -- A table, so a string such as "{" is never read as punctuation.
+      tokens[#tokens + 1] = { (text:sub(pos + 1, stop - 1):gsub('\\(.)', '%1')) }
+      pos = stop + 1
+    else
+      local word = text:match('^[%w_]+', pos) or c
+      tokens[#tokens + 1] = word
+      pos = pos + #word
+    end
   end
+
+  local i = 1
+  local function value()
+    local token = tokens[i]
+    i = i + 1
+    if token ~= '{' then
+      return type(token) == 'table' and token[1] or token
+    end
+    local compound = {}
+    while tokens[i] and tokens[i] ~= '}' do
+      if tokens[i] == '.' then
+        local field = tokens[i + 1]
+        i = i + 3
+        compound[field] = value()
+      else
+        compound[#compound + 1] = value()
+      end
+      if tokens[i] == ',' then i = i + 1 end
+    end
+    i = i + 1
+    return compound
+  end
+
+  local config = {}
+  while tokens[i] do
+    if tokens[i + 1] == '=' then
+      local name = tokens[i]
+      i = i + 2
+      config[name] = value()
+    else
+      i = i + 1
+    end
+  end
+  return config
+end
+
+local function load_project(root)
+  if not root then return {}, {} end
+  local path = root .. '/project.4coder'
+  local ok, config = pcall(parse_4coder, table.concat(vim.fn.readfile(path), '\n'))
+  if not ok then
+    vim.notify(('project.4coder: %s\n%s'):format(path, config), vim.log.levels.WARN)
+    return {}, {}
+  end
+
+  local by_name, loaded = {}, {}
+  for name, c in pairs(type(config.commands) == 'table' and config.commands or {}) do
+    if type(c) == 'table' and type(c[OS]) == 'string' and c[OS] ~= '' then
+      by_name[name] = {
+        name = name,
+        cmd = c[OS],
+        out = type(c.out) == 'string' and c.out or DEFAULT_OUT,
+        save = c.save_dirty_files == 'true',
+      }
+      loaded[#loaded + 1] = by_name[name]
+    end
+  end
+  table.sort(loaded, function(a, b) return a.name < b.name end)
+
+  local keys = {}
+  for key, name in pairs(type(config.fkey_command) == 'table' and config.fkey_command or {}) do
+    if by_name[name] then keys[#keys + 1] = { key = '<' .. key .. '>', command = by_name[name] } end
+  end
+  return loaded, keys
+end
+
+-- Terminals, quickfix and help keep the current project, so a key pressed in
+-- the output pane runs the same project's command.
+local function buffer_root()
+  if vim.bo.buftype ~= '' then return current_root end
   local name = vim.api.nvim_buf_get_name(0)
   local dir = name ~= '' and vim.fs.dirname(name) or vim.fs.normalize(vim.uv.cwd() or '')
   if root_by_dir[dir] == nil then
-    root_by_dir[dir] = project.root()
+    root_by_dir[dir] = vim.fs.root(dir .. '/', 'project.4coder') or false
   end
   return root_by_dir[dir]
 end
 
--- Problems are reported once per root; a clean read re-arms the report.
-local function load_entries(root)
-  local path = root .. '/launch.json'
-  if vim.fn.filereadable(path) ~= 1 then return {} end
-
-  local ok, config = pcall(vim.json.decode, table.concat(vim.fn.readfile(path), '\n'), { skip_comments = true })
-  if ok and type(config) ~= 'table' then
-    ok, config = false, 'expected an object of "<key>": command'
-  end
-
-  local loaded, problems = {}, {}
-  if ok then
-    local merged = {}
-    for key, value in pairs(config) do
-      if not PLATFORMS[key] then merged[key] = value end
-    end
-    for key, value in pairs(type(config[OS]) == 'table' and config[OS] or {}) do
-      merged[key] = value
-    end
-    for key, value in pairs(merged) do
-      if type(value) == 'string' then value = { cmd = value } end
-      if type(key) == 'string' and type(value) == 'table' and type(value.cmd) == 'string'
-          and (value.out == nil or type(value.out) == 'string') then
-        loaded[#loaded + 1] = { key = key, cmd = value.cmd, out = value.out or DEFAULT_OUT }
-      else
-        problems[#problems + 1] =
-          ('%s: expected "command" or { "cmd": "command", "out": "*name*" }'):format(key)
-      end
-    end
-    table.sort(loaded, function(a, b) return a.key < b.key end)
-  else
-    problems[1] = config
-  end
-
-  if #problems == 0 then
-    reported_bad_json[root] = nil
-  elseif not reported_bad_json[root] then
-    reported_bad_json[root] = true
-    vim.notify(('launch.json: %s\n%s'):format(path, table.concat(problems, '\n')),
-      vim.log.levels.WARN)
-  end
-  return loaded
-end
-
-local function apply_launch(root)
+local function apply_project(root)
   if root == current_root then return end
 
-  for _, entry in ipairs(entries) do
-    pcall(vim.keymap.del, 'n', entry.key)
-    if entry.prev then pcall(vim.fn.mapset, entry.prev) end
+  for _, binding in ipairs(bindings) do
+    pcall(vim.keymap.del, 'n', binding.key)
+    if binding.prev then pcall(vim.fn.mapset, binding.prev) end
   end
 
   current_root = root
-  entries = load_entries(root)
+  commands, bindings = load_project(root)
 
-  -- Keep the shadowed mapping (<leader>b, <F5>, ...) so it comes back.
-  for _, entry in ipairs(entries) do
-    local prev = vim.fn.maparg(entry.key, 'n', false, true)
-    entry.prev = not vim.tbl_isempty(prev) and prev or nil
-    vim.keymap.set('n', entry.key, function() run.start(entry, root) end,
-      { silent = true, desc = 'launch.json: ' .. entry.cmd })
+  -- Keep the shadowed mapping (<F1> help, ...) so it comes back.
+  for _, binding in ipairs(bindings) do
+    local prev = vim.fn.maparg(binding.key, 'n', false, true)
+    binding.prev = not vim.tbl_isempty(prev) and prev or nil
+    vim.keymap.set('n', binding.key, function() run.start(binding.command, root) end,
+      { silent = true, desc = 'project.4coder: ' .. binding.command.name })
   end
 end
 
 local function reload()
-  root_by_dir, reported_bad_json = {}, {}
-  local root = buffer_root()
+  root_by_dir = {}
   current_root = nil
-  apply_launch(root)
-end
-
-local STARTER = [[
-{
-  // Each key is a normal-mode mapping, bound while you are in this project.
-  // The value is a shell command, or { "cmd": ..., "out": ... } where out
-  // names the buffer the output goes to (default "*compilation*").
-  // Errors in the output go to quickfix: <M-n>/<M-N> step, <CR> jumps.
-  // Comments are fine, trailing commas are not. Saving this file rebinds the keys.
-
-  "<F1>": "make -j",
-  "<F4>": { "cmd": "make -j && ./build/app", "out": "*run*" },
-
-  // Entries under mac/linux/windows override the ones above on that platform.
-  "linux": { "<F1>": "make -j LINUX=1" }
-}
-]]
-
-local function describe(entry)
-  return ('%-12s %-15s %s'):format(entry.key, entry.out, entry.cmd)
-end
-
-local function init_file()
-  local path = buffer_root() .. '/launch.json'
-  if vim.fn.filereadable(path) ~= 1 then
-    vim.fn.writefile(vim.split(vim.trim(STARTER), '\n'), path)
-    reload()
-  end
-  vim.cmd.edit(path)
+  apply_project(buffer_root())
 end
 
 local function pick()
-  if #entries == 0 then
-    vim.notify('launch: no launch.json here, :LaunchInit writes one', vim.log.levels.WARN)
+  if #commands == 0 then
+    vim.notify('launch: no project.4coder commands here', vim.log.levels.WARN)
     return
   end
-  vim.ui.select(entries, { prompt = 'Launch', format_item = describe }, function(entry)
-    if entry then run.start(entry, current_root) end
+  vim.ui.select(commands, {
+    prompt = 'project.4coder',
+    format_item = function(c) return ('%-20s %s'):format(c.name, c.cmd) end,
+  }, function(c)
+    if c then run.start(c, current_root) end
   end)
 end
 
 local function stop_all()
   local n = run.stop_all()
-  vim.notify(n > 0 and ('launch: stopped %d job(s)'):format(n)
-    or 'launch: nothing running', vim.log.levels.INFO)
+  vim.notify(n > 0 and ('launch: stopped %d job(s)'):format(n) or 'launch: nothing running')
 end
 
 local function make(o)
-  local cmd = detect_build(current_root, vim.bo.filetype)
+  local root = project.root()
+  local cmd = detect_build(root, vim.bo.filetype)
   if o.args ~= '' then cmd = cmd .. ' ' .. o.args end
   -- The command runs in the root, so `%` expands to an absolute path.
   cmd = cmd:gsub('%%', function() return vim.fn.shellescape(vim.fn.expand('%:p')) end)
-  run.start({ key = ':Make', cmd = cmd, out = DEFAULT_OUT }, current_root)
-end
-
--- The detected run command builds first (zig build run, cargo run, ...) and
--- its output goes to *run*, so *compilation* keeps the last plain build.
-local function make_run()
-  local cmd = detect_run(current_root, vim.bo.filetype)
-
-  if cmd then
-    cmd = cmd:gsub('%%', vim.fn.expand('%:p'))
-    run.start({ key = ':MakeRun', cmd = cmd, out = RUN_OUT }, current_root)
-  else
-    vim.notify('launch: no run command known here, bind <leader>br in launch.json',
-      vim.log.levels.WARN)
-  end
+  run.start({ name = ':Make', cmd = cmd, out = DEFAULT_OUT }, root)
 end
 
 function M.setup()
   run.setup()
 
-  local cmd = vim.api.nvim_create_user_command
-
-  -- Before the first project is applied, so a launch.json key can shadow
-  -- <leader>b and give it back.
-  cmd('Make', make, { nargs = '*', desc = 'Build with the detected build command' })
+  vim.api.nvim_create_user_command('Make', make, { nargs = '*', desc = 'Build with the detected build command' })
   vim.keymap.set('n', '<leader>b', '<cmd>Make<cr>', { desc = 'Build with the detected build command' })
-  cmd('MakeRun', make_run, { desc = 'Build and run with the detected commands' })
-  vim.keymap.set('n', '<leader>br', '<cmd>MakeRun<cr>', { desc = 'Build and run' })
 
-  apply_launch(buffer_root())
+  apply_project(buffer_root())
 
   local group = vim.api.nvim_create_augroup('launch_auto', { clear = true })
   vim.api.nvim_create_autocmd('BufEnter', {
     group = group,
-    callback = function() apply_launch(buffer_root()) end,
+    callback = function() apply_project(buffer_root()) end,
   })
-  vim.api.nvim_create_autocmd('BufWritePost', {
-    group = group,
-    pattern = 'launch.json',
-    callback = reload,
-  })
-  vim.api.nvim_create_autocmd('DirChanged', {
-    group = group,
-    callback = function()
-      root_by_dir = {}
-      apply_launch(buffer_root())
-    end,
-  })
+  vim.api.nvim_create_autocmd('BufWritePost', { group = group, pattern = 'project.4coder', callback = reload })
+  vim.api.nvim_create_autocmd('DirChanged', { group = group, callback = reload })
 
-  vim.keymap.set('n', '<leader>o', run.toggle_pane, { desc = 'Toggle launch output pane' })
-  vim.keymap.set('n', '<leader>r', run.repeat_last, { desc = 'Run the last build or launch command again' })
-  vim.keymap.set('n', '<leader>x', stop_all, { desc = 'Stop running launch jobs' })
-  vim.keymap.set('n', '<leader>ft', pick, { desc = 'Pick a launch.json command' })
-
-  cmd('Launch', function(o)
-    if o.args == '' then
-      pick()
-      return
-    end
-    for _, entry in ipairs(entries) do
-      if entry.key == o.args then
-        run.start(entry, current_root)
-        return
-      end
-    end
-    vim.notify('launch: no such key: ' .. o.args, vim.log.levels.ERROR)
-  end, {
-    nargs = '?',
-    desc = 'Run a launch.json command by key',
-    complete = function()
-      return vim.tbl_map(function(entry)
-        return { word = entry.key, kind = 'L', menu = entry.out, info = entry.cmd }
-      end, entries)
-    end,
-  })
-
-  cmd('LaunchStop', function(o)
-    if o.args == '' then
-      stop_all()
-    else
-      vim.notify(run.stop(o.args) and ('launch: stopped ' .. o.args)
-        or ('launch: ' .. o.args .. ' was not running'), vim.log.levels.INFO)
-    end
-  end, {
-    nargs = '?',
-    desc = "Stop one output buffer's job, or all",
-    complete = function()
-      return vim.tbl_map(function(row)
-        return { word = row.out, kind = 'J', menu = 'running', info = row.cmd }
-      end, run.list())
-    end,
-  })
-
-  cmd('LaunchInit', init_file, { desc = 'Write a starter launch.json, or open the existing one' })
+  vim.keymap.set('n', '<leader>o', run.toggle_pane, { desc = 'Toggle the build output pane' })
+  vim.keymap.set('n', '<leader>r', run.repeat_last, { desc = 'Run the last command again' })
+  vim.keymap.set('n', '<leader>x', stop_all, { desc = 'Stop running commands' })
+  vim.keymap.set('n', '<leader>ft', pick, { desc = 'Pick a project.4coder command' })
 end
 
 return M

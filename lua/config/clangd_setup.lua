@@ -112,38 +112,6 @@ local function build_file(name)
   return BUILD_SCRIPT_EXT[ext_of(name) or ''] == true and name:lower():find('build', 1, true) ~= nil
 end
 
-local function file_matches(path, nlines, pats)
-  local hits = {}
-  for i = 1, #pats do hits[i] = false end
-  local ok, lines = pcall(vim.fn.readfile, path, '', nlines)
-  for _, line in ipairs(ok and lines or {}) do
-    for i, p in ipairs(pats) do
-      if not hits[i] and line:find(p) then hits[i] = true end
-    end
-  end
-  return hits
-end
-
--- Detected, never assumed: an ARC backend's `#error requires ARC` is a real
--- error, and -fobjc-arc breaks manual retain/release code.
-local function arc_required(root, objc_srcs)
-  for name, typ in vim.fs.dir(root) do
-    if typ == 'file' and build_file(name) then
-      local hits = file_matches(root .. '/' .. name, 500, { '%-fobjc%-arc', 'CLANG_ENABLE_OBJC_ARC' })
-      if hits[1] or hits[2] then return true end
-    end
-  end
-  for _, src in ipairs(objc_srcs) do
-    local hdr = src:gsub('%.mm?$', '.h')
-    if vim.uv.fs_stat(hdr) then
-      -- Only a guard that hard-errors without ARC counts, not ARC-aware code.
-      local hits = file_matches(hdr, 300, { '__has_feature%s*%(%s*objc_arc', '^%s*#%s*error' })
-      if hits[1] and hits[2] then return true end
-    end
-  end
-  return false
-end
-
 -- -I dirs the build scripts pass, so includes resolve as the real build
 -- resolves them, vendored dirs included.
 local function build_include_dirs(root)
@@ -191,26 +159,6 @@ local function relpath(root, abs)
   return abs
 end
 
--- <root>/.clangd-include-dirs lists include roots outside the project, one per
--- line: # comments, ~ and $VAR expand, relative paths resolve against the root.
-local function extra_include_dirs(root)
-  local ok, lines = pcall(vim.fn.readfile, root .. '/.clangd-include-dirs')
-  local dirs, seen = {}, {}
-  for _, line in ipairs(ok and lines or {}) do
-    local s = line:gsub('%s*#.*$', ''):gsub('^%s+', ''):gsub('%s+$', '')
-    if s ~= '' then
-      s = vim.fn.expand(s)
-      if not s:match('^/') then s = root .. '/' .. s end
-      s = vim.fs.normalize(s)
-      if not seen[s] and vim.uv.fs_stat(s) then
-        seen[s] = true
-        dirs[#dirs + 1] = s
-      end
-    end
-  end
-  return dirs
-end
-
 local function add_to_index(index, paths)
   for _, p in ipairs(paths) do
     p = vim.fs.normalize(p)
@@ -236,8 +184,6 @@ local function scan(root)
     local dir = b == '' and root or (root .. '/' .. b)
     if vim.uv.fs_stat(dir) then bases[#bases + 1] = dir end
   end
-  -- External roots last, so an in-project header wins.
-  vim.list_extend(bases, extra_include_dirs(root))
   local used_bases = {}
 
   -- Last resorts, indexed on first use: any project header or source by a
@@ -346,24 +292,19 @@ local function scan(root)
   end
 
   -- A unity build that pulls in .m/.mm compiles as Objective-C, and clangd
-  -- has to match.
-  local objc_unity, objc_srcs = false, {}
+  -- has to match. A .m/.mm platform layer's own includes do not count.
+  local objc_unity = false
   for _, abs in ipairs(files) do
     local ext = ext_of(abs)
-    if ext == 'm' or ext == 'mm' then
-      objc_srcs[#objc_srcs + 1] = abs
-    elseif info[abs] then
-      for _, inc in ipairs(info[abs].incs) do
+    if ext ~= 'm' and ext ~= 'mm' then
+      for _, inc in ipairs(info[abs] and info[abs].incs or {}) do
         local ie = inc.is_src and ext_of(inc.raw) or nil
         if ie == 'm' or ie == 'mm' then objc_unity = true end
       end
     end
   end
 
-  local model = {
-    root = root, tus = {}, used_bases = used_bases,
-    objc_unity = objc_unity, objc_arc = objc_unity and arc_required(root, objc_srcs),
-  }
+  local model = { root = root, tus = {}, used_bases = used_bases, objc_unity = objc_unity }
 
   for _, tu in ipairs(tus) do
     -- chain: the TU's ordered header includes, plus those of every source
@@ -540,19 +481,15 @@ local function render(model)
     vim.list_extend(out, { '---', 'If:', '  PathMatch: ' .. pathmatch, 'CompileFlags:', '  Add: ' .. flags })
   end
 
-  -- Objective-C mode and ARC mirror the real mac build.
+  -- Objective-C mode mirrors the real mac build.
   local objc = model.objc_unity and SYSNAME == 'Darwin'
-  local arc = (objc and model.objc_arc) and ', -fobjc-arc' or ''
-  flags_fragment('[.*\\.c, .*\\.m]', objc and '[-xobjective-c, -std=c99' .. arc .. ']' or '[-std=c99]')
-  flags_fragment('[.*\\.(cpp|cc|cxx|mm)]',
-    objc and '[-xobjective-c++, -std=c++17' .. arc .. ']' or '[-std=c++17]')
+  flags_fragment('[.*\\.c, .*\\.m]', objc and '[-xobjective-c, -std=c99]' or '[-std=c99]')
+  flags_fragment('[.*\\.(cpp|cc|cxx|mm)]', objc and '[-xobjective-c++, -std=c++17]' or '[-std=c++17]')
   -- Headers follow the dominant TU language.
   if n_c >= n_cpp then
-    local hdr_lang = objc and '-xobjective-c-header' or '-xc-header'
-    flags_fragment('[.*\\.h]', '[' .. hdr_lang .. ', -std=c99' .. arc .. ']')
+    flags_fragment('[.*\\.h]', '[' .. (objc and '-xobjective-c-header' or '-xc-header') .. ', -std=c99]')
   else
-    flags_fragment('[.*\\.(h|hh|hpp)]',
-      objc and '[-xobjective-c++-header, -std=c++17' .. arc .. ']' or '[-std=c++17]')
+    flags_fragment('[.*\\.(h|hh|hpp)]', objc and '[-xobjective-c++-header, -std=c++17]' or '[-std=c++17]')
   end
 
   vim.list_extend(out, {

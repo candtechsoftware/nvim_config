@@ -4,10 +4,6 @@
       "rev": "7f8537e70f0ea1210f9acbbfc4640141105cdc78",
       "src": "https://github.com/dmtrKovalenko/fff",
       "version": "'nightly'"
-    },
-    "render-markdown.nvim": {
-      "rev": "e3c18ddd27a853f85a6f513a864cf4f2982b9f26",
-      "src": "https://github.com/MeanderingProgrammer/render-markdown.nvim"
     }
   }
 }

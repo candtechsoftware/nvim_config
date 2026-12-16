@@ -152,6 +152,13 @@ local function start(buf, lang)
 end
 
 function M.setup()
+  -- The submodule directly: all of vim.treesitter costs startup ~2ms, and the
+  -- first FileType loads it anyway. Metal is C++14 plus a few qualifiers,
+  -- which after/queries/cpp highlights.
+  local language = require('vim.treesitter.language')
+  language.register('objc', 'objcpp')
+  language.register('cpp', 'metal')
+
   vim.api.nvim_create_autocmd('FileType', {
     callback = function(ev)
       if ev.match == 'zig' then return end

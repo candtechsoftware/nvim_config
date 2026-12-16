@@ -11,7 +11,7 @@ M.SKIP_DIRS = {
 M.MARKERS = {
   'package.json', 'tsconfig.json', 'jsconfig.json',
   'Cargo.toml', 'go.mod',
-  'build.jai', 'first.jai', 'launch.json',
+  'build.jai', 'first.jai',
   'CMakeLists.txt', 'Makefile',
   '.project', '.root', '.git',
 }

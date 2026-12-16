@@ -1,7 +1,7 @@
 -- Paints the line background of each treesitter scope containing the cursor.
 -- As in 4coder's draw_enclosures, colors count from the outermost scope:
--- HHScope1 is the outermost, deeper scopes cycle through HHScope2..N. A
--- colorscheme that defines none gets tints of its own background.
+-- HHScope1 is the outermost, deeper scopes cycle through HHScope2..N, as
+-- defined by the colorscheme.
 local M = {}
 
 local scope_ns = vim.api.nvim_create_namespace('hh_scope_highlight')
@@ -48,36 +48,14 @@ end
 -- Per-buffer state: { timer, fingerprint, pending_force }
 local state = {}
 
--- How many HHScope groups the current colorscheme has. 0 paints nothing.
+-- How many HHScope groups the colorscheme defines. 0 paints nothing.
 local cycle_len = 0
 
--- Each tint nudges one channel of the background, like STB's scope cycle.
-local NUDGE = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 }, { 1, 1, 0 } }
-local STEP = 8
-
--- The highest HHScope group the colorscheme set. A 'none' group below it
--- (an unpainted outermost scope) reads as empty but still counts.
-local MAX_GROUPS = 16
-
-local function set_colors()
-  local n = 0
-  for i = 1, MAX_GROUPS do
-    if next(vim.api.nvim_get_hl(0, { name = 'HHScope' .. i })) then n = i end
+local function count_groups()
+  cycle_len = 0
+  while next(vim.api.nvim_get_hl(0, { name = 'HHScope' .. (cycle_len + 1) })) do
+    cycle_len = cycle_len + 1
   end
-  local bg = vim.api.nvim_get_hl(0, { name = 'Normal', link = false }).bg
-  if n == 0 and bg then
-    local step = vim.o.background == 'light' and -STEP or STEP
-    for i, nudge in ipairs(NUDGE) do
-      local color = 0
-      for k = 1, 3 do
-        local v = bit.band(bit.rshift(bg, (3 - k) * 8), 0xff)
-        color = color * 256 + math.max(0, math.min(255, v + step * nudge[k]))
-      end
-      vim.api.nvim_set_hl(0, 'HHScope' .. i, { bg = color })
-    end
-    n = #NUDGE
-  end
-  cycle_len = n
 end
 
 -- Scopes containing `row`, innermost first. Captures intersecting one row are
@@ -215,7 +193,7 @@ function M.detach(bufnr)
 end
 
 function M.setup()
-  set_colors()
+  count_groups()
   local group = vim.api.nvim_create_augroup('HHScopeSetup', { clear = true })
 
   vim.api.nvim_create_autocmd('FileType', {
@@ -231,7 +209,7 @@ function M.setup()
   vim.api.nvim_create_autocmd('ColorScheme', {
     group = group,
     callback = function()
-      set_colors()
+      count_groups()
       for bufnr in pairs(state) do
         M.highlight(bufnr, true)
       end

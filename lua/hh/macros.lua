@@ -181,18 +181,6 @@ function M.setup()
     end,
   })
 
-  vim.api.nvim_create_user_command('HHMacroDump', function()
-    local root = root_of[vim.api.nvim_get_current_buf()]
-    if not root then
-      vim.notify('HH: no project root (need .git, compile_commands.json, or .clangd)', vim.log.levels.WARN)
-      return
-    end
-    local names = vim.tbl_keys(macros_by_root[root] or {})
-    table.sort(names)
-    vim.notify(('HH: root = %s\nHH: %d #define names\nHH: first 20 = %s')
-      :format(root, #names, table.concat(vim.list_slice(names, 1, 20), ', ')))
-  end, { desc = 'Show the #define names the macro indexer found' })
-
   vim.api.nvim_create_user_command('HHMacroRescan', function()
     macros_by_root = {}
     for _, root in pairs(root_of) do

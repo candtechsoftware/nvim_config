@@ -10,7 +10,3 @@ vim.filetype.add({
     jai = 'jai',
   },
 })
-
-vim.treesitter.language.register('objc', 'objcpp')
--- Metal is C++14 plus a few qualifiers, which after/queries/cpp highlights.
-vim.treesitter.language.register('cpp', 'metal')

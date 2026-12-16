@@ -1,12 +1,12 @@
--- Output buffers and jobs for lua/launch. Each command writes into a named
--- buffer (launch://*compilation*, launch://*run*, ...), one job per buffer.
--- Jobs run on a PTY so programs line-buffer their stdout, but the output lands
--- in a plain buffer so it can be edited, yanked and searched.
+-- Terminals and jobs for lua/launch. Each command runs in a terminal buffer
+-- shown in one bottom pane, one job per `out` name (*compilation*, *run*,
+-- ...): starting a command replaces whatever ran under that name. A terminal
+-- keeps the program's colours and takes typing, so debuggers work. When a job
+-- exits, the error locations in its output become the quickfix list. They are
+-- read from the raw output, which the terminal's display wrapping never splits.
 local M = {}
 
 local HEIGHT = 15
--- Wide, so compilers that wrap diagnostics to the terminal width do not.
-local PTY_WIDTH = 500
 
 -- One errorformat for every compiler, 4coder style.
 local ERRORFORMAT = table.concat({
@@ -24,7 +24,9 @@ local ERRORFORMAT = table.concat({
   '%-G%.%#',
 }, ',')
 
--- out name -> { buf, job, key, cmd, root, partial }
+-- out name -> { command, root, buf, job, lines, partial }.
+-- command is { name, cmd, out, save }; lines are the output lines that may
+-- hold an error location.
 local outs = {}
 
 local pane_win = nil
@@ -37,10 +39,7 @@ local marks_ns = vim.api.nvim_create_namespace('launch_errors')
 -- Only locations whose file exists count: a log line like `12:34:56: started`
 -- would otherwise parse as file `12`.
 local function errors(root, lines)
-  local candidates = { 'launch-root: ' .. root }
-  for _, line in ipairs(lines) do
-    if line:find('[:(]%d') then candidates[#candidates + 1] = line end
-  end
+  local candidates = vim.list_extend({ 'launch-root: ' .. root }, lines)
   local items = vim.fn.getqflist({ lines = candidates, efm = ERRORFORMAT }).items
   return vim.tbl_filter(function(item)
     return item.valid == 1 and vim.uv.fs_stat(vim.api.nvim_buf_get_name(item.bufnr)) ~= nil
@@ -73,8 +72,8 @@ end
 -- New errors become the current list. A clean run empties the launch list in
 -- place and leaves whatever list you are on alone.
 local function to_quickfix(o)
-  local items = errors(o.root, vim.api.nvim_buf_get_lines(o.buf, 0, -1, false))
-  local what = { items = items, title = 'launch: ' .. o.key }
+  local items = errors(o.root, o.lines)
+  local what = { items = items, title = 'launch: ' .. o.command.name }
   if #items > 0 and (qf_id == 0 or vim.fn.getqflist({ id = 0 }).id ~= qf_id) then
     vim.fn.setqflist({}, ' ', what)
     qf_id = vim.fn.getqflist({ id = 0 }).id
@@ -88,25 +87,21 @@ local function to_quickfix(o)
   return #items
 end
 
--- A PTY line as plain text: no colour codes, no CRLF, and only the final
--- frame of a `\r` progress redraw.
+-- A PTY line as plain text: no colour codes, no CR, and only the final frame
+-- of a `\r` progress redraw.
 local function clean(line)
   line = line:gsub('\27%[[0-9;?]*[ -/]*[@-~]', ''):gsub('\r$', '')
   return (line:match('[^\r]*$'))
 end
 
--- The buffer's last line is always the unfinished line, so each chunk
--- replaces it. Windows showing the end keep following it.
-local function write(o, data)
+-- Keep the finished lines that may be error locations. A game logging every
+-- frame would otherwise grow this without end.
+local function collect(o, data)
   data[1] = o.partial .. data[1]
-  o.partial = data[#data]:match('[^\r]*\r?$')
-  local last = vim.api.nvim_buf_line_count(o.buf)
-  local following = vim.tbl_filter(function(win)
-    return vim.api.nvim_win_get_cursor(win)[1] == last
-  end, vim.fn.win_findbuf(o.buf))
-  vim.api.nvim_buf_set_lines(o.buf, -2, -1, false, vim.tbl_map(clean, data))
-  for _, win in ipairs(following) do
-    vim.api.nvim_win_set_cursor(win, { vim.api.nvim_buf_line_count(o.buf), 0 })
+  o.partial = table.remove(data)
+  for _, line in ipairs(data) do
+    line = clean(line)
+    if line:find('[:(]%d') then o.lines[#o.lines + 1] = line end
   end
 end
 
@@ -114,7 +109,8 @@ local function pane_valid()
   return pane_win ~= nil and vim.api.nvim_win_is_valid(pane_win)
 end
 
--- Show `buf` in the shared bottom pane, at its end, without taking focus.
+-- Show `buf` in the shared bottom pane, at its end so it follows the output,
+-- without taking focus.
 local function show(buf)
   if pane_valid() then
     vim.api.nvim_win_set_buf(pane_win, buf)
@@ -153,10 +149,8 @@ local function jump(out)
   end
 end
 
-local function new_buf(out)
-  local buf = vim.api.nvim_create_buf(true, true)
-  -- A bare `*run*` would be expanded to a path under cwd; a URL-like name is not.
-  vim.api.nvim_buf_set_name(buf, 'launch://' .. out)
+-- Normal-mode keys in the terminal. In terminal mode (i) keys go to the program.
+local function set_keys(buf, out)
   vim.keymap.set('n', '<CR>', function() jump(out) end,
     { buf = buf, desc = 'launch: jump to the error on this line' })
   vim.keymap.set('n', 'q', '<cmd>close<CR>',
@@ -168,68 +162,67 @@ local function new_buf(out)
   -- prefix.
   vim.keymap.set('n', 'g', function() M.restart(out) end,
     { buf = buf, desc = 'launch: run this command again' })
-  -- Deleting the buffer stops its job and frees the name for the next run.
+end
+
+function M.start(command, root)
+  M.stop(command.out)
+  if command.save then vim.cmd('silent! wall') end
+
+  local o = outs[command.out] or {}
+  outs[command.out] = o
+  local old = o.buf
+  -- Scratch until it becomes a terminal: swapping it into the pane fires
+  -- BufEnter, and a buffer with a buftype keeps the current project's keys.
+  local buf = vim.api.nvim_create_buf(true, true)
+  o.command, o.root, o.buf, o.lines, o.partial = command, root, buf, {}, ''
+  last_out = command.out
+  set_keys(buf, command.out)
+  -- Deleting the terminal kills its job, whose exit is then not reported.
   vim.api.nvim_create_autocmd('BufUnload', {
     buf = buf,
     once = true,
     callback = function()
-      local o = outs[out]
-      outs[out] = nil
-      if o.job then vim.fn.jobstop(o.job) end
-      o.job = nil
-      vim.schedule(function()
-        if vim.api.nvim_buf_is_valid(buf) then vim.api.nvim_buf_delete(buf, { force = true }) end
-      end)
+      if o.buf == buf then o.job = nil end
     end,
   })
-  return buf
-end
+  show(buf)
+  if old and vim.api.nvim_buf_is_valid(old) then vim.api.nvim_buf_delete(old, { force = true }) end
 
-function M.start(entry, root)
-  M.stop(entry.out)
-  local o = outs[entry.out] or { buf = new_buf(entry.out) }
-  outs[entry.out] = o
-  o.key, o.cmd, o.root, o.partial = entry.key, entry.cmd, root, ''
-  -- Leave the command visible, especially for a quiet long-running build.
-  -- The final blank line is the unfinished line that write() replaces.
-  local shown_cmd = entry.cmd:gsub('[\r\n]+', ' ')
-  vim.api.nvim_buf_set_lines(o.buf, 0, -1, false, { '$ ' .. shown_cmd, '' })
-  last_out = entry.out
-  show(o.buf)
-
-  -- Callbacks from a job this buffer no longer belongs to are dropped.
-  local job = vim.fn.jobstart(entry.cmd, {
-    pty = true,
-    width = PTY_WIDTH,
-    cwd = root,
-    on_stdout = function(id, data)
-      if id == o.job then write(o, data) end
-    end,
-    on_exit = function(id, code)
-      if id == o.job then
+  -- In the pane, so the terminal takes the pane's size. Callbacks from a job
+  -- this name no longer runs are dropped.
+  local job = vim.api.nvim_win_call(pane_win, function()
+    return vim.fn.jobstart(command.cmd, {
+      term = true,
+      cwd = root,
+      on_stdout = function(id, data)
+        if id == o.job then collect(o, data) end
+      end,
+      on_exit = function(id, code)
+        if id ~= o.job then return end
         o.job = nil
-        write(o, { '', ('[exited %d]'):format(code) })
-        vim.notify(('launch: %s exited %d, %d error(s)'):format(o.key, code, to_quickfix(o)),
+        -- Output need not end in a newline; its last line counts too.
+        collect(o, { '', '' })
+        vim.notify(('launch: %s exited %d, %d error(s)'):format(command.name, code, to_quickfix(o)),
           code == 0 and vim.log.levels.INFO or vim.log.levels.WARN)
-      end
-    end,
-  })
+      end,
+    })
+  end)
   if job <= 0 then
-    vim.notify('launch: could not start ' .. entry.cmd, vim.log.levels.ERROR)
+    vim.notify('launch: could not start ' .. command.cmd, vim.log.levels.ERROR)
   else
     o.job = job
   end
 end
 
--- Run an output buffer's command again. The command and root live on the
--- output, so this also works after changing buffers or directories.
+-- Run an output's command again. The command and root live on the output, so
+-- this also works after changing buffers or directories.
 function M.restart(out)
   local o = outs[out]
   if not o then
     vim.notify('launch: no command to run again for ' .. out, vim.log.levels.WARN)
     return false
   end
-  M.start({ key = o.key, cmd = o.cmd, out = out }, o.root)
+  M.start(o.command, o.root)
   return true
 end
 
@@ -249,7 +242,6 @@ function M.stop(out)
     -- chain dies with its shell.
     vim.fn.jobstop(o.job)
     o.job = nil
-    write(o, { '', '[stopped]' })
   end
   return running
 end
@@ -262,21 +254,13 @@ function M.stop_all()
   return n
 end
 
-function M.list()
-  local rows = {}
-  for out, o in pairs(outs) do
-    if o.job then rows[#rows + 1] = { out = out, cmd = o.cmd } end
-  end
-  table.sort(rows, function(a, b) return a.out < b.out end)
-  return rows
-end
-
 -- Hiding the pane never stops the job.
 function M.toggle_pane()
+  local o = outs[last_out]
   if pane_valid() then
     vim.api.nvim_win_close(pane_win, false)
-  elseif outs[last_out] then
-    show(outs[last_out].buf)
+  elseif o and vim.api.nvim_buf_is_valid(o.buf) then
+    show(o.buf)
   else
     vim.notify('launch: no output to show', vim.log.levels.WARN)
   end

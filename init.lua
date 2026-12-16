@@ -40,7 +40,7 @@ require('hh.scope').setup()
 require('hh.macros').setup()
 require('hh.dim').setup()
 
-vim.cmd.colorscheme('casey')
+vim.cmd.colorscheme('hhblack')
 
 -- The new cmdline and message UI. Still only exposed as a private module.
 require('vim._core.ui2').enable({})

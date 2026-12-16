@@ -105,13 +105,14 @@ In a cmdline popup: `<Tab>` picks, `<Up>`/`<Down>` walk history.
 
 | Key | Mode | Action |
 |---|---|---|
-| *launch.json keys* | n | Run that command into its output buffer |
-| `<leader>b` | n | `:Make` with the detected build command, unless launch.json binds it |
+| *project.4coder F-keys* | n | Run that command in the output terminal |
+| `<leader>b` | n | `:Make` with the detected build command |
 | `<leader>r` | n | Repeat the last build or launch command |
 | `<leader>o` | n | Toggle the output pane (the job keeps running) |
 | `<leader>x` | n | Stop running jobs |
-| `<leader>ft` | n | Pick a launch.json command |
+| `<leader>ft` | n | Pick a project.4coder command |
 | `<CR>` / `g` / `q` / `<C-c>` | n | In output: jump to error / rerun / close / stop the job |
+| `i` / `<C-\><C-n>` | n / t | In output: type into the program / stop typing |
 
 ## Notes (config/notes.lua)
 

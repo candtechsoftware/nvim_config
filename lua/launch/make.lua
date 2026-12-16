@@ -1,5 +1,4 @@
--- Build command detection from a project's marker files, for :Make in
--- projects without a launch.json.
+-- Build command detection from a project's marker files, for :Make.
 local M = {}
 
 local function exists(root, name)
@@ -44,17 +43,6 @@ end
 local JS = { javascript = true, typescript = true, javascriptreact = true, typescriptreact = true }
 
 function M.detect(root, ft)
-  -- .project_type forces a project kind even when its marker files are missing.
-  if exists(root, '.project_type') then
-    local t = vim.trim(vim.fn.readfile(root .. '/.project_type')[1] or '')
-    if t == 'zig' then return 'zig build' end
-    if t == 'node' then return node_build(root) or 'npm run build' end
-    if t == 'rust' then return 'cargo build' end
-    if t == 'c' or t == 'cpp' then return 'make -j' end
-    if t == 'jai' then return jai_build(root) end
-    if t == 'odin' then return 'odin build .' end
-  end
-
   if ft == 'zig' then return 'zig build' end
   if ft == 'rust' then return 'cargo build' end
   if JS[ft] and node_build(root) then return node_build(root) end
@@ -68,23 +56,6 @@ function M.detect(root, ft)
   if cmd then return cmd end
   if exists(root, 'build.jai') or exists(root, 'first.jai') then return jai_build(root) end
   return 'make'
-end
-
--- The command that runs the program the build produced, or nil when the
--- project has no convention for it. launch.json can bind <leader>br itself.
-function M.detect_run(root, ft)
-  local build = M.detect(root, ft)
-  local run
-
-  if build == 'zig build' then run = 'zig build run' end
-  if build == 'cargo build' then run = 'cargo run' end
-  if build:match('^jai') and exists(root, 'build.jai') then run = 'jai-macos build.jai - -run' end
-  if build:match('^make') then run = 'make run' end
-  if build:match('^npm') or build:match('^pnpm') or build:match('^yarn') then
-    run = build:gsub('build$', 'start')
-  end
-
-  return run
 end
 
 return M
