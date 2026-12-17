@@ -143,7 +143,18 @@ end
 
 local INCOMPLETE = { triggerKind = vim.lsp.protocol.CompletionTriggerKind.TriggerForIncompleteCompletions }
 
+local function auto_signature_enabled(buf)
+  local enabled = vim.b[buf].auto_signature
+  if enabled == nil then return vim.bo[buf].filetype ~= 'jai' end
+  return enabled
+end
+
 function M.setup()
+  vim.api.nvim_create_user_command('ToggleAutoSignature', function()
+    vim.b.auto_signature = not auto_signature_enabled(0)
+    vim.notify('Automatic signature help ' .. (vim.b.auto_signature and 'on' or 'off'))
+  end, { desc = 'Toggle automatic signature help in this buffer' })
+
   patch_completion_ranges()
   vim.keymap.set('n', 'gd', goto_definition_or_tag, { desc = 'Go to definition (LSP, else tags)' })
 
@@ -172,16 +183,14 @@ function M.setup()
         buf = buf,
         callback = function() set_folding(buf) end,
       })
-      -- Signature help on ( and ,. Without autotrigger nothing re-queries a
-      -- truncated list (clangd caps at 100 items), so do that while its menu is
-      -- open.
       vim.api.nvim_create_autocmd('InsertCharPre', {
         group = buf_group,
         buf = buf,
         callback = function()
-          if vim.v.char == '(' or vim.v.char == ',' then
+          if (vim.v.char == '(' or vim.v.char == ',') and auto_signature_enabled(buf) then
             vim.schedule(function() vim.lsp.buf.signature_help({ silent = true }) end)
           end
+          -- Refresh truncated lists (clangd caps at 100 items) while the menu is open.
           if vim.fn.pumvisible() == 1 and vim.fn.complete_info({ 'mode' }).mode == 'eval' then
             vim.schedule(function() vim.lsp.completion.get({ ctx = INCOMPLETE }) end)
           end

@@ -37,7 +37,10 @@ itself, from the LSP, or in C without one from the tags file.
 | `<Tab>` / `<S-Tab>` | i | Next/prev match, inline or in the member menu |
 | `<CR>` | i | Accept the selected item, else newline |
 | `<C-]>` | i | Tag completion |
-| `<C-s>` | i | Signature help (builtin); also shown on `(` and `,` |
+| `<C-s>` | i | Show signature help on demand |
+
+`:ToggleAutoSignature` toggles automatic signature help on `(` and `,` in the
+current buffer. It defaults to off in Jai and on in other filetypes.
 
 ## Multicursor (builtin, `:h multicursor`)
 
