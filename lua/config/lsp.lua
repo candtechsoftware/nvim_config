@@ -23,7 +23,12 @@ local function patch_completion_ranges()
   vim.lsp.completion._convert_results = function(line, lnum, cursor_col, client_id, client_start, server_start, result, encoding)
     local enc = encoding or 'utf-16'
     local boundary = vim.str_utfindex(line, enc, client_start, false)
+    local client = vim.lsp.get_client_by_id(client_id)
     for _, item in ipairs(result.items or result) do
+      -- Jails sends name($0) even when snippet support is disabled.
+      if client and client.name == 'jails' and item.insertText then
+        item.insertText = item.insertText:gsub('%(%$0%)$', '')
+      end
       for _, key in ipairs({ 'range', 'insert', 'replace' }) do
         local range = item.textEdit and item.textEdit[key]
         if range and range.start.line == lnum
